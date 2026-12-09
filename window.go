@@ -103,11 +103,14 @@ func (a *app) activate(ctx context.Context, continuity pluginapi.PlaybackContinu
 	a.settings.Captions = a.preferences.Captions
 	a.route, a.scrolled = route{page: pageHome}, route{}
 	a.history, a.forward = nil, nil
-	a.nowPlaying, a.npOpen = false, false
-	a.npPane = a.lyricsPaneChosen()
-	a.volumeOpen = false
-	a.trackList = ui.ListState{}
-	a.pageScroll, a.navScroll = ui.ScrollState{}, ui.ScrollState{}
+	a.setNowPlaying(false)
+	a.npOpen = false
+	a.choosePane(a.lyricsPaneChosen())
+	a.volumePopup = nil
+
+	a.trackList = ui.NewScrollState()
+
+	a.pageScroll, a.navScroll = ui.NewScrollState(), ui.NewScrollState()
 	a.comments = commentState{}
 	a.homeLoading = true
 }
@@ -117,7 +120,8 @@ func (a *app) deactivate() {
 	if a.npOpen {
 		a.host.SetMainWindowButtonsTheme(mygo.ThemeSystem)
 	}
-	a.nowPlaying, a.npOpen = false, false
+	a.setNowPlaying(false)
+	a.npOpen = false
 	if a.cancelScope != nil {
 		a.cancelScope()
 	}
@@ -128,8 +132,12 @@ func (a *app) deactivate() {
 		a.captions.model = modelState{}
 	}
 	a.login = loginState{gen: a.login.gen + 1}
-	a.accountOpen, a.castOpen, a.eqOpen = false, false, false
-	a.eqUI.saveOpen, a.eqUI.deleteOpen, a.eqUI.autoeqOpen = false, false, false
+	a.setAccountMenuOpen(false)
+	a.loginSignal().Set(false)
+	if a.castOpen != nil {
+		a.castOpen.Set(false)
+	}
+	a.resetEqualizerView()
 	a.eqUI.autoeqLoading, a.eqUI.autoeqBusy = false, ""
 	a.dismissSuggestions()
 	a.flushTranscript()

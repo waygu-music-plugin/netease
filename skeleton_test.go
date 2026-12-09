@@ -34,15 +34,17 @@ var skeletonScenes = []struct {
 	}},
 	{"login", func(a *testApp) { a.login = loginState{open: true} }},
 	{"comments", func(a *testApp) {
-		a.nowPlaying, a.npPane = true, paneComments
+		a.setNowPlaying(true)
+		a.choosePane(paneComments)
 		a.comments = commentState{track: 1, loading: true}
 	}},
 	{"more-comments", func(a *testApp) {
-		a.nowPlaying, a.npPane = true, paneComments
+		a.setNowPlaying(true)
+		a.choosePane(paneComments)
 		a.comments = commentState{track: 1, loading: true, loaded: true, total: 1, latest: []netease.Comment{{ID: 1, Content: "好听"}}}
 	}},
-	{"lyrics", func(a *testApp) { a.nowPlaying, a.npPane = true, paneLyrics }},
-	{"stage", func(a *testApp) { a.nowPlaying, a.npPane = true, paneStage }},
+	{"lyrics", func(a *testApp) { a.setNowPlaying(true); a.choosePane(paneLyrics) }},
+	{"stage", func(a *testApp) { a.setNowPlaying(true); a.choosePane(paneStage) }},
 }
 
 func skeletonApp(set func(a *testApp)) *testApp {

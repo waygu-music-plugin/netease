@@ -10,6 +10,7 @@ import (
 	"github.com/waygu-music-plugin/netease/internal/client"
 )
 
+// The exit animation fades the sidebar and page together as the layer slides away.
 func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
@@ -18,29 +19,34 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 	a.pl.SetLyrics(nil)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(false)
-	a.nowPlaying = true
+	a.setNowPlaying(true)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if !tt.HasText("待播清单") {
 		t.Fatal("now playing did not open")
 	}
-	// Mid-way out, it still covers the page and the sidebar alike.
-	a.nowPlaying = false
+	sample := func() [2]uint32 {
+		img := tt.Image()
+		sx, sy := img.Bounds().Dx(), img.Bounds().Dy()
+		light := func(x, y int) uint32 {
+			r, g, b, _ := img.At(x*sx/1200, y*sy/800).RGBA()
+			return (r + g + b) / 3
+		}
+		return [2]uint32{light(100, 400), light(900, 400)}
+	}
+	covered := sample()
+	a.setNowPlaying(false)
 	tt.Frame()
 	tt.Advance(60 * time.Millisecond)
-	tt.Frame()
-	img := tt.Image()
-	sx, sy := img.Bounds().Dx(), img.Bounds().Dy()
-	dark := func(x, y float32) bool {
-		r, g, b, _ := img.At(int(x*float32(sx)/1200), int(y*float32(sy)/800)).RGBA()
-		return (r+g+b)/3 < 0x9000
+	mid := sample()
+	tt.Advance(time.Second)
+	library := sample()
+	for i := range covered {
+		if mid[i] <= covered[i] || mid[i] >= library[i] {
+			t.Errorf("region %d should be partly covered during exit: covered=%d mid=%d library=%d", i, covered[i], mid[i], library[i])
+		}
 	}
-	if !dark(900, 400) || !dark(100, 400) {
-		t.Errorf("page %v, sidebar %v: the closing layer should cover both", dark(900, 400), dark(100, 400))
-	}
-	tt.Advance(2 * time.Second)
-	tt.Frame()
 	if tt.HasText("待播清单") {
 		t.Error("now playing still shows after closing")
 	}
@@ -53,7 +59,8 @@ func TestQueueStaysAsATrackIsPlayed(t *testing.T) {
 		tracks = append(tracks, netease.Track{ID: int64(i + 1), Name: fmt.Sprintf("歌%02d", i), Duration: 200000})
 	}
 	a.pl.Cue(tracks)
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.setNowPlaying(true)
+	a.choosePane(paneQueue)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Frame()
@@ -90,7 +97,7 @@ func TestPrevGoesBackASong(t *testing.T) {
 	a.pl.Cue([]netease.Track{{ID: 1, Name: "一", Duration: 200000}, {ID: 2, Name: "二", Duration: 200000}})
 	a.pl.SetLyrics(nil)
 	a.pl.Hold(30 * time.Second)
-	a.nowPlaying = true
+	a.setNowPlaying(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -111,7 +118,7 @@ func TestNowPlayingHoldsStillWithoutBadge(t *testing.T) {
 	a.settings = defaultSettings()
 	a.pl.Cue([]netease.Track{{ID: 1, Name: "一", Duration: 200000}})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.setNowPlaying(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	var at []float32
 	for _, st := range []*netease.Stream{{Level: "lossless"}, nil} {
@@ -146,7 +153,7 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 		a.settings = defaultSettings()
 		a.pl.Cue([]netease.Track{c.track})
 		a.pl.SetLyrics(nil)
-		a.nowPlaying = true
+		a.setNowPlaying(true)
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
 		for i, n := range c.keys {
@@ -171,7 +178,7 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 	a.settings = defaultSettings()
 	a.pl.Cue([]netease.Track{{ID: 1, Name: "一", Duration: 200000}})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.setNowPlaying(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settle := func() {
 		tt.Frame()
@@ -194,7 +201,7 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 		}
 	}
 	for _, pane := range []int{paneStage, paneLyrics} {
-		a.npPane = pane
+		a.choosePane(pane)
 		a.comments.loaded, a.comments.total = true, 0
 		settle()
 		a.comments.total = 12345678

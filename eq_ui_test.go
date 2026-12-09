@@ -17,8 +17,8 @@ func TestEqualizerHiddenWithoutMPV(t *testing.T) {
 	a.settings.UseMPV = false
 	a.hostTest.useMPV = false
 	a.pl.Cue([]netease.Track{{ID: 1, Name: "Test Track", Duration: 240000}})
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.playerBar(c)
+	tt := ui.NewTester(func() {
+		a.playerBar()
 	}, 1200, 200)
 	tt.Frame()
 	if _, ok := tt.Find("图形均衡器 (EQ)"); ok {
@@ -31,10 +31,10 @@ func TestEqualizerClosesWhenMPVOff(t *testing.T) {
 	a := newTestApp()
 	a.settings.UseMPV = true
 	a.hostTest.useMPV = true
-	a.eqOpen, a.eqUI.autoeqOpen = true, true
+	a.eqOpen, a.eqUI.autoeqView = ui.NewSignal(true), ui.NewSignal(true)
 	a.settings.UseMPV = false
 	a.applyDesktopPreferences()
-	if a.eqOpen || a.eqUI.autoeqOpen {
+	if (a.eqOpen != nil && a.eqOpen.Get()) || a.eqUI.autoeqView.Get() {
 		t.Error("the equalizer stayed open after MPV was turned off")
 	}
 }
@@ -45,8 +45,8 @@ func TestEqualizerSaveDialogOpens(t *testing.T) {
 	a.settings.UseMPV = true
 	a.hostTest.useMPV = true
 	a.pl.Cue([]netease.Track{{ID: 1, Name: "Test Track", Duration: 240000}})
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.playerBar(c)
+	tt := ui.NewTester(func() {
+		a.playerBar()
 	}, 1200, 600)
 	tt.Frame()
 	if err := tt.Click("图形均衡器 (EQ)"); err != nil {
@@ -57,7 +57,7 @@ func TestEqualizerSaveDialogOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.eqUI.saveOpen {
+	if !a.eqUI.saveView.Get() {
 		t.Error("the preset name dialog did not open")
 	}
 }
@@ -71,8 +71,8 @@ func TestEqualizerSavesPreset(t *testing.T) {
 	a.settings.UseMPV = true
 	a.hostTest.useMPV = true
 	a.pl.Cue([]netease.Track{{ID: 1, Name: "Test Track", Duration: 240000}})
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.playerBar(c)
+	tt := ui.NewTester(func() {
+		a.playerBar()
 	}, 1200, 600)
 	tt.Frame()
 	if err := tt.Click("图形均衡器 (EQ)"); err != nil {
@@ -102,10 +102,10 @@ func TestEqualizerAutoEQDialogListsProfiles(t *testing.T) {
 	a.eqUI.autoeqMetas = []eq.Meta{{
 		Name: "Test Headphone", Path: "src/over-ear/Test Headphone", Source: "src", Type: "over-ear",
 	}}
-	a.eqUI.autoeqOpen = true
+	a.eqUI.autoeqView = ui.NewSignal(true)
 	a.pl.Cue([]netease.Track{{ID: 1, Name: "Test Track", Duration: 240000}})
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.playerBar(c)
+	tt := ui.NewTester(func() {
+		a.playerBar()
 	}, 1200, 800)
 	tt.Frame()
 	if _, ok := tt.Find("Test Headphone"); !ok {

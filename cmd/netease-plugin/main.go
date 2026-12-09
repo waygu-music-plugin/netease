@@ -3,8 +3,8 @@ package main
 import (
 	"log"
 
-	"github.com/waygu-music-plugin/sdk/desktop"
 	"github.com/waygu-music-plugin/netease"
+	"github.com/waygu-music-plugin/sdk/desktop"
 )
 
 func main() {

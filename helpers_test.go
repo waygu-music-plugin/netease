@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/waygu-music-plugin/netease/internal/client"
@@ -26,7 +27,7 @@ func newTestApp() *testApp {
 	p := &plugintest.Player{}
 	h := &testHost{player: p, artwork: map[string]*fixtureArtwork{}, casting: pluginapi.CastingState{Available: true}}
 	var rebind func()
-	var main, settingsView func(*ui.Context)
+	var main, settingsView func()
 	start := pluginapi.Startup{
 		Host: h,
 		RegisterWindow: func(id pluginapi.WindowID, window pluginapi.Window) {
@@ -53,8 +54,8 @@ func newTestApp() *testApp {
 	return &testApp{app: a, pl: p, hostTest: h}
 }
 
-func (a *testApp) view(c *ui.Context)         { a.hostTest.main(c) }
-func (a *testApp) settingsView(c *ui.Context) { a.hostTest.settingsView(c) }
+func (a *testApp) view()         { a.hostTest.main() }
+func (a *testApp) settingsView() { a.hostTest.settingsView() }
 
 func defaultSettings() settings {
 	return settings{
@@ -69,7 +70,7 @@ type testHost struct {
 	pluginapi.Services
 	controller         *app
 	player             *plugintest.Player
-	main, settingsView func(*ui.Context)
+	main, settingsView func()
 	artwork            map[string]*fixtureArtwork
 	searchHistory      []string
 	savedSession       *pluginapi.PlaybackSession
@@ -174,13 +175,13 @@ var copyText = func(string) error { return nil }
 
 type fixtureArtwork struct {
 	bmp, backdrop *ui.Bitmap
-	tint          ui.Color
+	tint          mygostyle.Color
 }
 
-func (a *fixtureArtwork) Bitmap() *ui.Bitmap  { return a.bmp }
-func (a *fixtureArtwork) Blurred() *ui.Bitmap { return a.backdrop }
-func (a *fixtureArtwork) Tint() ui.Color      { return a.tint }
-func (*fixtureArtwork) Failed() bool          { return false }
+func (a *fixtureArtwork) Bitmap() *ui.Bitmap    { return a.bmp }
+func (a *fixtureArtwork) Blurred() *ui.Bitmap   { return a.backdrop }
+func (a *fixtureArtwork) Tint() mygostyle.Color { return a.tint }
+func (*fixtureArtwork) Failed() bool            { return false }
 
 func fetchImage(url string) (image.Image, error) {
 	data, err := network.Fetch(url)
@@ -194,3 +195,12 @@ func (h *testHost) ApplyDesktopPreferences(p pluginapi.DesktopPreferences) {
 	h.controller.settings.DesktopPreferences = p
 	h.useMPV = p.UseMPV
 }
+
+func (h *testHost) Artwork(raw string, size int) (*ui.Bitmap, bool) {
+	if art := h.DecodedArtwork(raw, size, false); art != nil {
+		return art.Bitmap(), true
+	}
+	return nil, raw == ""
+}
+
+func (*testHost) Toast(string) {}

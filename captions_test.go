@@ -132,7 +132,7 @@ func captionsTestApp(t *testing.T, installed bool) *testApp {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.pl.Cue([]netease.Track{{ID: 7, Name: "510 泰国侨批沉浮录", ProgramID: 42, Duration: 600000, Description: "下南洋"}})
-	a.nowPlaying = true
+	a.setNowPlaying(true)
 	return a
 }
 
@@ -218,6 +218,7 @@ func TestCaptionsOnTheirWay(t *testing.T) {
 	} {
 		a.captions = c.state
 		a.captions.model = modelState{checked: true, installed: true}
+		publish(&a.captionRevision)
 		tt.Frame()
 		tt.Frame()
 		if !tt.HasText("正在识别…") || tt.HasText("上一期") || tt.HasText("这期节目没有识别到语音") || tt.HasText("字幕生成失败") {
@@ -226,6 +227,7 @@ func TestCaptionsOnTheirWay(t *testing.T) {
 	}
 	// Written down whole, with nothing said, there is no speech.
 	a.captions = captionState{program: 42, tr: &transcript{Spans: []span{{0, 600 * sec}}}, model: modelState{checked: true, installed: true}}
+	publish(&a.captionRevision)
 	tt.Frame()
 	if !tt.HasText("这期节目没有识别到语音") {
 		t.Errorf("written down whole: %q", tt.Texts())

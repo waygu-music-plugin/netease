@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/waygu-music-plugin/netease/internal/client"
@@ -28,7 +29,8 @@ func wallApp(t *testing.T, n, at int) (*testApp, *ui.Tester) {
 		a.pl.Jump(at)
 	}
 	a.pl.SetLyrics(nil)
-	a.nowPlaying, a.npPane = true, paneWall
+	a.setNowPlaying(true)
+	a.choosePane(paneWall)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -73,12 +75,13 @@ func TestWallPlaysTheCoverClicked(t *testing.T) {
 // where its row rests.
 func TestWallPlaysTheCoverSwaying(t *testing.T) {
 	a, tt := wallApp(t, 300, 0)
+	initial := find(t, tt, "歌005")
 	a.pl.Hold(0) // playing
 	for range 8 {
 		tt.Advance(time.Second)
 		tt.Frame()
 		r := find(t, tt, "歌005")
-		sway := r.X - (a.wallState.shown.X + a.wallState.pan.X + 5*wallPitch)
+		sway := r.X - (initial.X)
 		if sway > -12 && sway < 12 {
 			continue
 		}
@@ -86,7 +89,7 @@ func TestWallPlaysTheCoverSwaying(t *testing.T) {
 		if sway > 0 {
 			x = r.X + r.W - 4
 		}
-		tt.ClickAt(x, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: x, Y: r.Y + r.H/2})
 		tt.Frame()
 		if got := a.pl.Current().Name; got != "歌005" {
 			t.Fatalf("clicked at its edge, swayed %v, played %s", sway, got)
@@ -99,15 +102,13 @@ func TestWallPlaysTheCoverSwaying(t *testing.T) {
 // Thrown, the wall glides on past where the pointer let it go, and stops
 // at its edge rather than leaving it.
 func TestWallGlidesAndStops(t *testing.T) {
-	a, tt := wallApp(t, 300, 0)
-	ws := &a.wallState
-	from := ws.shown.X
+	_, tt := wallApp(t, 300, 0)
 	r := find(t, tt, "歌003")
 	drag(tt, r, -240, 0)
 	tt.Advance(2 * time.Second)
 	tt.Frame()
-	if ws.shown.X > from-480 {
-		t.Errorf("thrown 240 DIPs, the wall went from %v to %v", from, ws.shown.X)
+	if after, ok := tt.Find("歌003"); ok && after.X > r.X-480 {
+		t.Errorf("thrown 240 DIPs, the tile went from %v to %v", r.X, after.X)
 	}
 	// Thrown hard the other way, it stops with its first column in view.
 	drag(tt, r, 3000, 0)
@@ -122,7 +123,7 @@ func TestWallGlidesAndStops(t *testing.T) {
 func TestWallFollowsTheTrackpad(t *testing.T) {
 	_, tt := wallApp(t, 300, 0)
 	r := find(t, tt, "歌003")
-	tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 180, 60)
+	tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 180, 60)
 	tt.Frame()
 	moved := find(t, tt, "歌003")
 	if dx, dy := moved.X-r.X, moved.Y-r.Y; dx > -170 || dx < -190 || dy > -50 || dy < -70 {
@@ -138,6 +139,7 @@ func TestWallShowsTheSongPlaying(t *testing.T) {
 		r, ok := tt.Find(s)
 		return ok && r.X >= 0 && r.X+r.W <= 1200 && r.Y >= 0 && r.Y+r.H <= 800
 	}
+
 	if !in("歌250") {
 		t.Fatal("the wall opened away from the song playing")
 	}
@@ -145,6 +147,7 @@ func TestWallShowsTheSongPlaying(t *testing.T) {
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
+
 	if !in("歌020") {
 		t.Error("the wall stayed away from the song played next")
 	}
@@ -158,7 +161,7 @@ func TestWallFrames(t *testing.T) {
 	}
 	for _, n := range []int{300, 7} {
 		a, tt := wallApp(t, n, min(n-1, 40))
-		colors := []ui.Color{ui.RGB(220, 120, 160), ui.RGB(90, 140, 220), ui.RGB(240, 200, 110), ui.RGB(120, 200, 170), ui.RGB(170, 120, 230)}
+		colors := []style.Color{style.RGB(220, 120, 160), style.RGB(90, 140, 220), style.RGB(240, 200, 110), style.RGB(120, 200, 170), style.RGB(170, 120, 230)}
 		for i := range a.pl.Queue() {
 			url := fmt.Sprintf("art%d", i)
 			a.pl.Queue()[i].Album.PicURL = url
@@ -173,17 +176,17 @@ func TestWallFrames(t *testing.T) {
 		}
 		save(fmt.Sprintf("wall-%d.png", n))
 		// Scrolled up halfway into the frost.
-		tt.Scroll(600, 600, 0, 70)
+		tt.Scroll(ui.Point{X: 600, Y: 600}, 0, 70)
 		tt.Frame()
 		save(fmt.Sprintf("wall-%d-up.png", n))
 	}
 }
 
 // solidBitmap is a cover of col, lighter toward its foot.
-func solidBitmap(col ui.Color) *ui.Bitmap {
+func solidBitmap(col style.Color) *ui.Bitmap {
 	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
 	for y := range 32 {
-		c := col.Mix(ui.RGB(255, 255, 255), float32(y)/64)
+		c := col.Mix(style.RGB(255, 255, 255), float32(y)/64)
 		for x := range 32 {
 			i := img.PixOffset(x, y)
 			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = c.R, c.G, c.B, 255

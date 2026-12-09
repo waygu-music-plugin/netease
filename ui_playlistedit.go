@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/waygu-music-plugin/netease/internal/client"
@@ -122,6 +123,7 @@ func (a *app) setSaved(pl netease.Playlist, save bool, at int) int {
 		saved = slices.Insert(saved, min(at, len(saved)), pl)
 	}
 	a.saved = saved
+	publish(&a.accountRevision)
 	return was
 }
 
@@ -134,6 +136,7 @@ func (a *app) loadMine(uid int64) {
 		post(func() {
 			if err == nil && a.profile != nil && a.profile.UserID == uid {
 				a.mine, a.saved = made, saved
+				publish(&a.accountRevision)
 			}
 		})
 	}()
@@ -160,11 +163,13 @@ func (a *app) newPlaylist(tr *netease.Track) {
 		return
 	}
 	a.naming = nameDialog{open: true, add: tr}
+	a.nameSignal().Set(true)
 }
 
 // startRename asks for a new name for the listener's playlist pl.
 func (a *app) startRename(pl *netease.Playlist) {
 	a.naming = nameDialog{open: true, name: pl.Name, rename: pl.ID}
+	a.nameSignal().Set(true)
 }
 
 // submitName makes the playlist named, or renames one: at once in the app,
@@ -179,6 +184,7 @@ func (a *app) submitName() {
 	if d.rename != 0 {
 		id := d.rename
 		d.open = false
+		a.nameSignal().Set(false)
 		pl := a.editable(id)
 		if pl == nil || pl.Name == name {
 			return
@@ -198,23 +204,27 @@ func (a *app) submitName() {
 		return
 	}
 	d.busy = true
+	a.nameBusySignal().Set(true)
 	add := d.add
 	post := a.scopedPost()
 	go func() {
 		pl, err := createPlaylist(ctx, name)
 		post(func() {
 			a.naming.busy = false
+			a.nameBusySignal().Set(false)
 			if err != nil {
 				a.toast = "创建歌单失败，请稍后再试"
 				return
 			}
 			a.naming.open = false
+			a.nameSignal().Set(false)
 			// Under the liked songs, as NetEase lists the newest.
 			at := 0
 			if len(a.mine) > 0 && a.mine[0].SpecialType == 5 {
 				at = 1
 			}
 			a.mine = slices.Insert(a.mine, at, *pl)
+			publish(&a.accountRevision)
 			pl.Tracks = nil
 			a.playlists[pl.ID] = pl
 			a.open(route{page: pagePlaylist, id: pl.ID})
@@ -228,6 +238,7 @@ func (a *app) submitName() {
 // confirmDelete asks whether to delete the listener's playlist pl.
 func (a *app) confirmDelete(pl *netease.Playlist) {
 	a.deleting = deleteDialog{open: true, id: pl.ID, name: pl.Name}
+	a.deleteSignal().Set(true)
 }
 
 // deleteChosen deletes the playlist the dialog asked about: at once from
@@ -237,12 +248,14 @@ func (a *app) deleteChosen() {
 	ctx := a.scope
 	id := a.deleting.id
 	a.deleting.open = false
+	a.deleteSignal().Set(false)
 	i := slices.IndexFunc(a.mine, func(pl netease.Playlist) bool { return pl.ID == id })
 	if i < 0 || a.mine[i].SpecialType == 5 {
 		return
 	}
 	pl := a.mine[i]
 	a.mine = slices.Delete(slices.Clone(a.mine), i, i+1)
+	publish(&a.accountRevision)
 	// Leave no way back to its page, and leave it for the page before.
 	gone := func(r route) bool { return r.page == pagePlaylist && r.id == id }
 	a.history = slices.DeleteFunc(a.history, gone)
@@ -260,6 +273,7 @@ func (a *app) deleteChosen() {
 		post(func() {
 			if err != nil {
 				a.mine = slices.Insert(a.mine, min(i, len(a.mine)), pl)
+				publish(&a.accountRevision)
 				a.toast = "删除失败，请稍后再试"
 				return
 			}
@@ -275,6 +289,10 @@ func (a *app) setPlaylistName(id int64, name string) {
 	}
 	if pl := a.playlists[id]; pl != nil {
 		pl.Name = name
+	}
+	publish(&a.accountRevision)
+	if a.route == (route{page: pagePlaylist, id: id}) {
+		publish(&a.pageRevision)
 	}
 }
 
@@ -310,6 +328,9 @@ func (a *app) removeFrom(pid int64, tr *netease.Track) {
 		// A new list: the player may be playing the old one.
 		before = pl.Tracks
 		pl.Tracks = slices.DeleteFunc(slices.Clone(before), func(t netease.Track) bool { return t.ID == id })
+		if a.route == (route{page: pagePlaylist, id: pid}) {
+			publish(&a.pageRevision)
+		}
 	}
 	post := a.scopedPost()
 	go func() {
@@ -318,6 +339,9 @@ func (a *app) removeFrom(pid int64, tr *netease.Track) {
 			if err != nil {
 				if pl != nil && a.playlists[pid] == pl {
 					pl.Tracks = before
+					if a.route == (route{page: pagePlaylist, id: pid}) {
+						publish(&a.pageRevision)
+					}
 				}
 				a.toast = "移除失败，请稍后再试"
 				return
@@ -340,9 +364,9 @@ func (a *app) playlistItems(m *ui.Menu, tr *netease.Track, pid int64) {
 	}
 	m.Separator()
 	m.Submenu("添加到歌单", func(m *ui.Menu) {
-		if m.Item("新建歌单…").Chosen() {
+		m.Item("新建歌单…").OnClick(func() {
 			a.newPlaylist(tr)
-		}
+		})
 		var to []*netease.Playlist
 		for i := range a.mine {
 			if pl := &a.mine[i]; pl.SpecialType != 5 && pl.ID != pid {
@@ -353,72 +377,97 @@ func (a *app) playlistItems(m *ui.Menu, tr *netease.Track, pid int64) {
 			m.Separator()
 		}
 		for _, pl := range to {
-			if m.Item(pl.Name).Chosen() {
+			m.Item(pl.Name).OnClick(func() {
 				a.addTo(pl.ID, tr)
-			}
+			})
 		}
 	})
-	if a.editable(pid) != nil && m.Item("从歌单中移除").Chosen() {
-		a.removeFrom(pid, tr)
+
+	if a.editable(pid) != nil {
+		m.Item("从歌单中移除").OnClick(func() {
+			a.removeFrom(pid, tr)
+		})
 	}
 }
 
 // playlistNameDialog asks for the name of a playlist to make, or a new
 // name for one.
-func (a *app) playlistNameDialog(c *ui.Context) {
+func (a *app) playlistNameDialog() {
 	p := a.pal
 	d := &a.naming
-	ui.DialogBase(c.Key("playlist-name"), &d.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(360).Padding(24).Radius(18).Gap(16).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
+	open := a.nameSignal()
+	ui.Watch(open.Get, func(open, _ bool) { d.open = open })
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		dialogFrame(backdrop, panel, "playlist-name", p, 360, style.Padding(24), style.Radius(18), style.Gap(16))
 		title, action := "新建歌单", "创建"
 		if d.rename != 0 {
 			title, action = "重命名歌单", "保存"
 		}
-		if d.busy {
-			action = "正在创建…"
-		}
-		ui.Text(c, title).FontSize(17).FontWeight(700)
-		in := ui.TextInput(c.Key("name"), &d.name).Placeholder("歌单名称").Label("歌单名称").FontSize(14).AutoFocus()
-		if in.Submitted() {
-			a.submitName()
-		}
-		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
-			if pillButton(c.Key("cancel"), nil, "取消", p.hover.Over(p.bg), p.text).Clicked() {
-				d.open = false
-			}
-			ok := pillButton(c.Key("ok"), nil, action, p.accent, p.onAccent)
-			if strings.TrimSpace(d.name) == "" {
-				ok.Disabled(true).Opacity(0.5)
-			}
-			if ok.Clicked() {
-				a.submitName()
-			}
+		ui.Text(title).Style(style.FontSize(17), style.FontWeight(700))
+		name := ui.NewSignal(d.name)
+		ui.TextInput(name).Placeholder("歌单名称").OnSubmit(func() { d.name = name.Get(); a.submitName() }).
+			Element.Key("name").Label("歌单名称").Style(style.FontSize(14)).AutoFocus()
+		ui.Row().Style(style.Gap(10), style.Justify(style.End)).Children(func() {
+			pillButton(nil, "取消", p.hover.Over(p.bg), p.text).OnClick(func() { open.Set(false) })
+			ui.DynamicOn(a.nameBusySignal().Get, func(busy bool) {
+				label := action
+				if busy {
+					label = "正在创建…"
+				}
+				disabled := func() bool { return strings.TrimSpace(name.Get()) == "" || busy }
+				ok := pillButton(nil, label, p.accent, p.onAccent).AccessDisabled(disabled)
+				ok.Style(style.Opacity(func() float32 {
+					if disabled() {
+						return .5
+					}
+					return 1
+				}))
+				ok.OnClick(func() {
+					if !disabled() {
+						d.name = name.Get()
+						a.submitName()
+					}
+				})
+			})
 		})
 	})
 }
 
 // deletePlaylistDialog asks whether to delete a playlist, which can't be
 // undone.
-func (a *app) deletePlaylistDialog(c *ui.Context) {
+func (a *app) deletePlaylistDialog() {
 	p := a.pal
 	d := &a.deleting
-	ui.DialogBase(c.Key("playlist-delete"), &d.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(360).Padding(24).Radius(18).Gap(8).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
-		ui.Text(c, "删除歌单").FontSize(17).FontWeight(700)
-		ui.Text(c, "确定删除歌单“"+d.name+"”吗？删除后无法恢复。").FontSize(13).TextColor(p.muted).LineHeight(1.45)
-		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
-			if pillButton(c.Key("cancel"), nil, "取消", p.hover.Over(p.bg), p.text).Clicked() {
-				d.open = false
-			}
-			if pillButton(c.Key("ok"), nil, "删除", p.accent, p.onAccent).Clicked() {
-				a.deleteChosen()
-			}
+	open := a.deleteSignal()
+	ui.Watch(open.Get, func(open, _ bool) { d.open = open })
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		dialogFrame(backdrop, panel, "playlist-delete", p, 360, style.Padding(24), style.Radius(18), style.Gap(8))
+		ui.Text("删除歌单").Style(style.FontSize(17), style.FontWeight(700))
+		ui.Text("确定删除歌单“"+d.name+"”吗？删除后无法恢复。").Style(style.FontSize(13), style.TextColor(p.muted), style.LineHeight(1.45))
+		ui.Row().Style(style.Gap(10), style.Justify(style.End), style.Margin(8, 0, 0, 0)).Children(func() {
+			pillButton(nil, "取消", p.hover.Over(p.bg), p.text).OnClick(func() { open.Set(false) })
+			pillButton(nil, "删除", p.accent, p.onAccent).OnClick(func() { open.Set(false); a.deleteChosen() })
 		})
 	})
+}
+
+func (a *app) nameSignal() *ui.Signal[bool] {
+	if a.nameViewOpen == nil {
+		a.nameViewOpen = ui.NewSignal(a.naming.open)
+	}
+	return a.nameViewOpen
+}
+
+func (a *app) deleteSignal() *ui.Signal[bool] {
+	if a.deleteViewOpen == nil {
+		a.deleteViewOpen = ui.NewSignal(a.deleting.open)
+	}
+	return a.deleteViewOpen
+}
+
+func (a *app) nameBusySignal() *ui.Signal[bool] {
+	if a.nameBusy == nil {
+		a.nameBusy = ui.NewSignal(a.naming.busy)
+	}
+	return a.nameBusy
 }

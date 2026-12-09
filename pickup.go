@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/waygu-music-plugin/sdk/pluginapi"
 	"github.com/waygu-music-plugin/netease/internal/client"
+	"github.com/waygu-music-plugin/sdk/pluginapi"
 )
 
 // Signed in, the listener finds what they played last, on their phone or

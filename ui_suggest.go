@@ -1,10 +1,13 @@
 package netease
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/waygu-music-plugin/netease/internal/client"
@@ -19,6 +22,7 @@ type suggestState struct {
 	items   []suggestion
 	loading bool
 	failed  bool
+	cancel  context.CancelFunc
 	timer   *time.Timer // waiting for typing to pause
 }
 
@@ -40,16 +44,23 @@ func (a *app) suggest(q string) {
 	}
 	a.dismissSuggestions()
 	s.query, s.loading = q, true
+	ctx, cancel := context.WithCancel(ctx)
+	s.cancel = cancel
 	post := a.scopedPost()
+	request := searchSuggest
 	s.timer = time.AfterFunc(suggestDelay, func() {
-		res, err := searchSuggest(ctx, q)
+		if ctx.Err() != nil {
+			return
+		}
+		res, err := request(ctx, q)
 		post(func() {
 			// Typed on, or searched since.
-			if q != s.query {
+			if ctx.Err() != nil || q != s.query {
 				return
 			}
 			s.timer, s.loading, s.failed = nil, false, err != nil
 			s.items = suggestionList(res)
+			publish(&a.suggestionRevision)
 		})
 	})
 }
@@ -59,7 +70,11 @@ func (a *app) dismissSuggestions() {
 	if s.timer != nil {
 		s.timer.Stop()
 	}
+	if s.cancel != nil {
+		s.cancel()
+	}
 	*s = suggestState{}
+	publish(&a.suggestionRevision)
 }
 
 // suggestionList is the first ten suggestions, the kinds in the order
@@ -93,84 +108,93 @@ func suggestionList(res netease.Suggestions) []suggestion {
 // searchField is the search field atop the sidebar, which suggests what
 // its query may be after as it is typed, and, empty, lists the searches
 // before.
-func (a *app) searchField(c *ui.Context) {
+func (a *app) searchField() {
 	p := a.pal
-	field := ui.Row(c).Height(32).PaddingX(10).Gap(7).Radius(9).AlignItems(ui.Center).Margin(0, 0, 14, 0)
-	if c.Focused(a.searchBox) {
-		field.Background(p.bg).Shadow(0, 0, 0, 3, p.accent.Alpha(0.25)).Border(1, p.accent.Alpha(0.6))
-	} else {
-		field.Background(p.hover).Border(1, p.hairline)
-	}
+	field := ui.Row().Style(style.Height(32), style.Padding(0, 10), style.Gap(7), style.Radius(9), style.Align(style.Center), style.Margin(0, 0, 14, 0), style.BorderWidth(1))
+	field.Style(style.Dynamic(func() style.Attr {
+		if a.searchBox.Focused() {
+			return style.Of(style.Background(p.bg), style.BorderColor(p.accent.Alpha(.6)), style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(.25)}))
+		}
+		return style.Of(style.Background(p.hover), style.BorderColor(p.hairline))
+	}))
 	field.Children(func() {
-		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted)
-		cb := ui.ComboboxBase(c.Key("search"), &a.query)
-		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).
-			Placeholder("搜索歌曲、歌手、播客").FontSize(13).Label("搜索")
-		q := strings.TrimSpace(a.query)
-		s := &a.suggestions
-		switch {
-		case in.Focused() && cb.Open() && q != "":
-			a.suggest(q)
-		case s.query != "":
-			a.dismissSuggestions()
-		}
-		// Empty, it lists the searches before, if any.
-		if q == "" && len(a.host.GlobalSearchHistory()) == 0 {
-			cb.SetOpen(false)
-		}
-		cb.Popup(func(panel ui.Element) {
-			panel.AttachTo(field, ui.AnchorBottomStart, ui.AnchorTopStart).
-				Width(360).Padding(6).Margin(8, 0, 0, 0).Radius(12).
-				Background(p.bg).Border(1, p.hairline).
-				Shadow(0, 8, 24, -4, ui.RGBA(0, 0, 0, 0.2))
-			option := func(key, label string) ui.Element {
-				row := cb.Item(key).MinHeight(36).Padding(6, 10).Gap(10).Radius(7).AlignItems(ui.Center).Label(label)
-				if row.Highlighted() {
-					row.Background(p.hover)
+		ui.Icon(iconSearch).Style(style.Width(14), style.Height(14), style.TextColor(p.muted))
+		query := ui.NewSignal(a.query)
+		cb := ui.ComboboxBase(query)
+		cb.Input.Placeholder("搜索歌曲、歌手、播客").OnSubmit(func() { a.search(query.Get()) })
+		cb.Input.Element.Ref(&a.searchBox).Key("search").Label("搜索").Style(style.FontSize(13), style.Grow(1), style.MinWidth(0)).
+			OnFocus(func(focused bool) {
+				if focused && strings.TrimSpace(query.Get()) != "" {
+					a.suggest(strings.TrimSpace(query.Get()))
 				}
-				return row
-			}
-			if q == "" {
-				panel.Label("搜索历史")
-				ui.Row(c).Padding(2, 4, 2, 10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "搜索历史").FontSize(12).TextColor(p.muted).Grow(1)
-					iconButton(c.Key("clear"), iconTrash, 14, p.muted, "清空搜索历史").KeepFocus().OnClick(a.host.ClearSearchHistory)
-				})
-				for _, h := range a.host.GlobalSearchHistory() {
-					option("history:"+h, h).Children(func() {
-						ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.muted)
-						ui.Text(c, h).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
-					})
-				}
+			})
+		ui.Watch(query.Get, func(text, _ string) {
+			q := strings.TrimSpace(text)
+			if !a.searchBox.Focused() {
 				return
 			}
-			panel.Label("搜索建议")
-			// The query first, which Enter searches as typed.
-			option("query", "搜索“"+q+"”").Children(func() {
-				ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.muted)
-				ui.Text(c, "搜索“"+q+"”").FontSize(13).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
-			})
-			if s.query == q {
-				for _, sg := range s.items {
-					option(sg.key, sg.kind+"："+sg.name).Children(func() {
-						ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, sg.name).FontSize(13).SingleLine()
-							if sg.detail != "" {
-								ui.Text(c, sg.detail).FontSize(11.5).TextColor(p.muted).SingleLine()
-							}
-						})
-						ui.Text(c, sg.kind).FontSize(11.5).TextColor(p.faint)
-					})
-				}
+			if q == "" {
+				a.dismissSuggestions()
+				return
 			}
+			a.suggest(q)
 		})
-		if key, ok := cb.Chosen(); ok {
-			cb.SetOpen(false)
-			a.choose(key, q)
-		} else if in.Submitted() && q != "" {
-			cb.SetOpen(false)
-			a.search(q)
-		}
+		ui.OnCleanup(a.dismissSuggestions)
+		cb.Popup(func(panel ui.Element) {
+			panel.Style(style.Width(360), style.Padding(6), style.Radius(12), style.Background(p.bg),
+				style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, .2)}))
+			option := func(q, key, label string) ui.Element {
+				return cb.Item(key).Key(key).Style(style.MinHeight(36), style.Padding(6, 10), style.Gap(10), style.Radius(7), style.Align(style.Center),
+					style.Checked(style.Background(p.hover))).Label(label).OnClick(func() {
+					a.choose(key, q)
+					query.Set(a.query)
+				})
+			}
+			ui.DynamicOn(func() string { return strings.TrimSpace(query.Get()) }, func(q string) {
+				if q == "" {
+					panel.Label("搜索历史")
+					history := ui.NewSignalFunc(a.host.GlobalSearchHistory(), slices.Equal[[]string])
+					ui.Show(func() bool { return len(history.Get()) > 0 }, func() {
+						ui.Row().Style(style.Padding(2, 4, 2, 10), style.Align(style.Center)).Children(func() {
+							ui.Text("搜索历史").Style(style.FontSize(12), style.TextColor(p.muted), style.Grow(1))
+							iconButton(iconTrash, 14, p.muted, "清空搜索历史").KeepFocus().OnClick(func() {
+								a.host.ClearSearchHistory()
+								history.Set(nil)
+							})
+						})
+						ui.For(history.Get, func(h string) string { return h }, func(h string) {
+							option(q, "history:"+h, h).Children(func() {
+								ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted))
+								ui.Text(h).Style(style.FontSize(13), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+							})
+						})
+					})
+					return
+				}
+				panel.Label("搜索建议")
+				option(q, "query", "搜索“"+q+"”").Children(func() {
+					ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted))
+					ui.Text("搜索“"+q+"”").Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+				})
+				ui.Dynamic(func() {
+					revisionSignal(&a.suggestionRevision).Get()
+					if a.suggestions.query != q {
+						return
+					}
+					for _, sg := range a.suggestions.items {
+						option(q, sg.key, sg.kind+"："+sg.name).Children(func() {
+							ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+								ui.Text(sg.name).Style(style.FontSize(13), style.SingleLine(true))
+								if sg.detail != "" {
+									ui.Text(sg.detail).Style(style.FontSize(11.5), style.TextColor(p.muted), style.SingleLine(true))
+								}
+							})
+							ui.Text(sg.kind).Style(style.FontSize(11.5), style.TextColor(p.faint))
+						})
+					}
+				})
+			})
+		}, ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: 8})
 	})
 }
 

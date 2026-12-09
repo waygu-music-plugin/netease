@@ -1,274 +1,103 @@
 package netease
 
 import (
-	"fmt"
-	"runtime"
-	"time"
-
-	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/waygu-music-plugin/sdk/desktop"
 )
 
-func (a *app) settingsWindow(c *ui.Context) {
-	if message := a.host.TakeToast(); a.toast == "" {
-		a.toast = message
+func (a *app) settingsWindow() {
+	c := ui.Current()
+	accentTheme := func(base *ui.Theme) *ui.Theme {
+		t := *base
+		p := paletteFor(base)
+		t.Accent, t.AccentText = p.accent, p.onAccent
+		return &t
 	}
-	if a.toast != "" {
-		c.Toast(a.toast)
-		a.toast = ""
-	}
-	c.OnShortcut(ui.Cmd, ui.KeyW, a.host.CloseSettings)
-	state := a.host.DesktopSettings()
+	c.SetThemes(accentTheme(ui.LightTheme()), accentTheme(ui.DarkTheme()))
+	c.Root().Style(style.Background(func() style.Color { return paletteFor(c.Theme()).sidebar }))
+	ui.Shortcut(ui.Cmd, ui.KeyW, a.host.CloseSettings)
+	desktop.ShowHostToasts(a.host)
 	a.refreshSharedSettings()
-	t := *c.Theme()
-	p := paletteFor(&t)
-	t.Accent, t.AccentText = p.accent, p.onAccent
-	c.SetTheme(&t)
-	c.Root().Background(p.sidebar)
+	ui.DynamicOn(c.Theme, func(theme *ui.Theme) {
+		p := paletteFor(theme)
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24, 28, 32, 28), style.Gap(8)).Children(func() {
+			desktop.PreferencesView(a.host, desktop.PreferencesViewOptions{
+				Background: p.bg, Muted: p.muted, Border: p.hairline,
+				LyricsPreset:  func() style.Color { return a.desktopLyricsPreset(a.host.DesktopLyricsState().Color) },
+				EqualizerIcon: iconEqualizer,
+				Provider:      a.platformSettings,
+			})
+		})
+	})
+	a.loginDialog()
+}
+
+func (a *app) platformSettings(group func(string, func()), row func(string, string, string, func())) {
 	s := &a.settings
-
-	ui.Scroll(c).Fill().Padding(24, 28, 32, 28).Gap(8).Children(func() {
-		group := func(title string, rows func()) {
-			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(p.muted).Margin(14, 4, 4, 4)
-			ui.Column(c).Radius(12).Background(p.bg).Border(1, p.hairline).Dividers(1, p.hairline).Children(rows)
-		}
-		row := func(label, desc string, control func()) {
-			ui.Row(c).Padding(12, 16).Gap(16).AlignItems(ui.Center).MinHeight(48).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, label).FontSize(13.5).FontWeight(500)
-					if desc != "" {
-						ui.Text(c, desc).FontSize(12).TextColor(p.muted).LineHeight(1.4)
-					}
-				})
-				control()
-			})
-		}
-
-		// Only on macOS: elsewhere the icon is always in the notification
-		// area.
-		if runtime.GOOS == "darwin" {
-			group("通用", func() {
-				row("应用图标", "显示在菜单栏时，关闭窗口后可从菜单栏图标打开", func() {
-					labels := make([]string, len(appIcons))
-					chosen := appIcons[0].label
-					for i, ic := range appIcons {
-						labels[i] = ic.label
-						if ic.id == s.AppIcon {
-							chosen = ic.label
-						}
-					}
-					if ui.Select(c.Key("app-icon"), &chosen, labels).Label("应用图标").Width(150).Changed() {
-						for _, ic := range appIcons {
-							if ic.label == chosen {
-								s.AppIcon = ic.id
-							}
-						}
-						a.applyDesktopPreferences()
-
-					}
-				})
-			})
-		}
-
-		if state.DesktopLyricsColorAvailable || state.StatusLyricsAvailable || state.LyricsFontAvailable {
-			group("歌词", func() {
-				if state.LyricsFontAvailable {
-					row("歌词字体", "", func() {
-						desktop.LyricsFontFamilyControl(c.Key("lyrics-font-family"), a.host, state)
-					})
+	group("播放", func() {
+		row("quality", "音质", "无损与 Hi-Res 需要黑胶 VIP，没有时播放所能播放的最高音质；下一首歌曲开始生效", func() {
+			labels := make([]string, len(qualityLevels))
+			chosen := ui.NewSignal(qualityLevels[2].label)
+			for i, q := range qualityLevels {
+				labels[i] = q.label
+				if q.level == s.Quality {
+					chosen.Set(q.label)
 				}
-				if state.DesktopLyricsColorAvailable {
-					row("桌面歌词颜色", "", func() {
-						desktop.LyricsColorControl(c.Key("desktop-lyrics-color"), a.host, state, a.desktopLyricsPreset(a.host.DesktopLyricsState().Color))
-					})
-				}
-				if state.StatusLyricsAvailable {
-					row("任务栏歌词", "在系统任务栏或菜单栏显示歌词", func() {
-						desktop.StatusLyricsControl(c.Key("status-lyrics"), a.host, state)
-					})
-				}
-				if state.TaskbarLyricsFontSize > 0 {
-					row("任务栏歌词字号", "", func() {
-						desktop.TaskbarLyricsFontControl(c.Key("taskbar-lyrics-font"), a.host, state)
-					})
-				}
-			})
-		}
-		// Only on macOS, the one with a notch player.
-		if state.NotchAvailable {
-			group("刘海播放器", func() {
-				row("显示刘海播放器", "在屏幕顶部的刘海处显示迷你播放器，鼠标悬停即可展开", func() {
-					if ui.Switch(c.Key("notch"), &s.Notch).Label("显示刘海播放器").Changed() {
-						a.applyDesktopPreferences()
-					}
-				})
-				row("播放时显示实时活动", "在刘海两侧显示封面与音频波形，可能遮挡刘海旁的菜单栏图标", func() {
-					if ui.Switch(c.Key("activity"), &s.NotchActivity).Label("播放时显示实时活动").Disabled(!s.Notch).Changed() {
-						a.applyDesktopPreferences()
-					}
-				})
-				row("在无刘海的屏幕上常驻显示", "关闭时，将鼠标移至屏幕顶部中央即可唤出，不会遮挡菜单栏", func() {
-					if ui.Switch(c.Key("virtual"), &s.NotchVirtual).Label("在无刘海的屏幕上常驻显示").Disabled(!s.Notch).Changed() {
-						a.applyDesktopPreferences()
-					}
-				})
-			})
-		}
-
-		group("播放", func() {
-			row("音质", "无损与 Hi-Res 需要黑胶 VIP，没有时播放所能播放的最高音质；下一首歌曲开始生效", func() {
-				labels := make([]string, len(qualityLevels))
-				chosen := qualityLevels[2].label
-				for i, q := range qualityLevels {
-					labels[i] = q.label
-					if q.level == s.Quality {
-						chosen = q.label
-					}
-				}
-				if ui.Select(c.Key("quality"), &chosen, labels).Label("音质").Width(150).Changed() {
-					for _, q := range qualityLevels {
-						if q.label == chosen {
-							s.Quality = q.level
-						}
-					}
-					a.savePlatformPreferences()
-				}
-			})
-			row("间奏时显示热评", "前奏、间奏与尾奏时，歌词处换成这首歌的热门评论", func() {
-				if ui.Switch(c.Key("hot-comments"), &s.HotComments).Label("间奏时显示热评").Changed() {
-					a.savePlatformPreferences()
-				}
-			})
-			row("音量均衡", "按网易云音乐测得的响度调整每首歌的音量，让歌曲听起来一样响", func() {
-				if ui.Switch(c.Key("normalize"), &s.Normalize).Label("音量均衡").Changed() {
-					a.savePlatformPreferences()
-					a.pl.SetVolume(a.volume)
-				}
-			})
-		})
-
-		a.renderHifiSettings(c, group, func(key, label, desc string, control func()) {
-			row(label, desc, control)
-		})
-
-		if a.captionsShown() {
-			group("播客", func() { a.captionSettings(row, c) })
-		}
-
-		group("缓存", func() {
-			row("歌曲缓存", "听过的歌曲保存在本机，再次播放无需等待，也不耗流量；"+cacheUsage(state.CacheUsed), func() {
-				labels := make([]string, len(cacheLimits))
-				chosen := cacheLimits[2].label
-				for i, l := range cacheLimits {
-					labels[i] = l.label
-					if l.mb == s.CacheMB {
-						chosen = l.label
-					}
-				}
-				if ui.Select(c.Key("cache"), &chosen, labels).Label("歌曲缓存").Width(150).Changed() {
-					for _, l := range cacheLimits {
-						if l.label == chosen {
-							s.CacheMB = l.mb
-						}
-					}
-					a.applyDesktopPreferences()
-
-				}
-			})
-			clearDescription := "删除保存在本机的全部歌曲"
-			if state.CacheTask.Message != "" {
-				clearDescription = state.CacheTask.Message
 			}
-			row("清除缓存", clearDescription, func() {
-				if ui.Button(c.Key("clear-cache"), "清除").Disabled(state.CacheUsed <= 0 || state.CacheTask.Running()).Clicked() {
-					a.host.ClearAudioCache()
-				}
-			})
-		})
-
-		group("外观", func() {
-			row("外观", "", func() {
-				modes := []string{"system", "light", "dark"}
-				i := 0
-				for k, m := range modes {
-					if m == s.Appearance {
-						i = k
+			ui.Select(chosen, labels).Key("quality-select").Label("音质").Style(style.Width(150)).OnChange(func() {
+				for _, q := range qualityLevels {
+					if q.label == chosen.Get() {
+						s.Quality = q.level
+						break
 					}
 				}
-				if segmented(c.Key("appearance"), &i, "跟随系统", "浅色", "深色") {
-					s.Appearance = modes[i]
-					a.applyDesktopPreferences()
-				}
+				a.savePlatformPreferences()
 			})
 		})
-
-		group("实验性功能", func() {
-			row("进度条烟雾特效", "播放时进度条化作拖着烟雾的光点，随音乐起伏；会多用一些电量", func() {
-				if ui.Switch(c.Key("smoke"), &s.DesktopPreferences.Smoke).Label("进度条烟雾特效").Changed() {
-					a.applyDesktopPreferences()
-				}
-			})
-			row("烟雾背景", "播放页的背景化作封面色调的烟雾，缓缓升起，随低音起伏；仍在打磨，会多用一些电量", func() {
-				if ui.Switch(c.Key("fog"), &s.DesktopPreferences.Fog).Label("烟雾背景").Changed() {
-					a.applyDesktopPreferences()
-				}
+		row("hot-comments", "间奏时显示热评", "前奏、间奏与尾奏时，歌词处换成这首歌的热门评论", func() {
+			on := ui.NewSignal(s.HotComments)
+			ui.Switch(on, "").Label("间奏时显示热评").OnChange(func() {
+				s.HotComments = on.Get()
+				a.savePlatformPreferences()
 			})
 		})
-
-		group("账号", func() {
+		row("normalize", "音量均衡", "按网易云音乐测得的响度调整每首歌的音量，让歌曲听起来一样响", func() {
+			on := ui.NewSignal(s.Normalize)
+			ui.Switch(on, "").Label("音量均衡").OnChange(func() {
+				s.Normalize = on.Get()
+				a.savePlatformPreferences()
+				a.pl.SetVolume(a.volume)
+			})
+		})
+	})
+	if a.captionsShown() {
+		group("播客", func() {
+			ui.Dynamic(func() {
+				revisionSignal(&a.captionRevision).Get()
+				a.captionSettings(func(label, desc string, control func()) { row(label, label, desc, control) })
+			})
+		})
+	}
+	group("账户", func() {
+		ui.Dynamic(func() {
+			revisionSignal(&a.accountRevision).Get()
 			if a.profile == nil {
-				row("未登录", "登录后，每日推荐与歌单将根据你的口味生成", func() {
-					if ui.PrimaryButton(c.Key("login"), "扫码登录").Clicked() {
-						a.showMain()
-						a.openLogin()
-						a.redraw()
-					}
+				row("login", "网易云音乐", "登录后可使用每日推荐及同步歌单", func() {
+					ui.Button("登录").OnClick(a.openLogin)
 				})
 				return
 			}
 			prof := a.profile
-			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-				a.avatar(c, prof.AvatarURL, 36, p.press)
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, prof.Nickname).FontSize(13.5).FontWeight(600)
-					ui.Text(c, "已登录网易云音乐").FontSize(12).TextColor(p.muted)
+			ui.Row().Style(style.Padding(12, 16), style.Gap(12), style.Align(style.Center)).Children(func() {
+				a.avatar(prof.AvatarURL, 36, a.pal.press)
+				ui.Column().Style(style.Grow(1), style.Gap(2)).Children(func() {
+					ui.Text(prof.Nickname).Style(style.FontSize(13.5), style.FontWeight(600))
+					ui.Text("已登录网易云音乐").Style(style.FontSize(12), style.TextColor(a.pal.muted))
 				})
-				if ui.Button(c.Key("logout"), "退出登录").Clicked() {
-					a.signOut()
-				}
+				ui.Button("退出登录").Key("logout").OnClick(a.signOut)
 			})
 		})
-
-		if state.Updates {
-			group("更新", func() {
-				desc := "每天检查一次是否有新版本"
-				if t := state.LastUpdateCheck; !t.IsZero() {
-					desc += "；上次检查：" + commentTime(t, time.Now())
-				}
-				row("自动检查更新", desc, func() {
-					on := state.UpdateChecks
-					if ui.Switch(c.Key("update-checks"), &on).Label("自动检查更新").Changed() {
-						a.host.SetUpdateChecks(on)
-					}
-				})
-				row("自动下载并安装", "在后台下载新版本，下次打开时生效", func() {
-					on := state.UpdateDownloads
-					if ui.Switch(c.Key("update-downloads"), &on).Label("自动下载并安装").Disabled(!state.UpdateChecks).Changed() {
-						a.host.SetUpdateDownloads(on)
-					}
-				})
-				row("当前版本 "+mygo.App.Version(), "", func() {
-					if ui.Button(c.Key("check-updates"), "检查更新").Clicked() {
-						a.host.CheckForUpdates()
-					}
-				})
-			})
-		} else {
-			group("关于", func() {
-				row("当前版本 "+mygo.App.Version(), "", func() {})
-			})
-		}
 	})
 }
 
@@ -280,39 +109,7 @@ var qualityLevels = []struct{ level, label string }{
 	{"hires", "Hi-Res"},
 }
 
-// cacheLimits are the sizes the song cache may take, in megabytes.
-var cacheLimits = []struct {
-	mb    int
-	label string
-}{
-	{0, "关闭"},
-	{1024, "1 GB"},
-	{2048, "2 GB"},
-	{5120, "5 GB"},
-	{10240, "10 GB"},
-}
-
 func (a *app) applyDesktopPreferences() {
 	a.host.ApplyDesktopPreferences(a.settings.DesktopPreferences)
 	a.closeUnavailableEqualizer()
 }
-
-func cacheUsage(n int64) string {
-	switch {
-	case n < 0:
-		return "正在计算已用空间…"
-	case n >= 1<<30:
-		return fmt.Sprintf("已用 %.1f GB", float64(n)/(1<<30))
-	default:
-		return fmt.Sprintf("已用 %d MB", n>>20)
-	}
-}
-
-var appIcons = []struct{ id, label string }{
-	{"dock-and-menubar", "程序坞与菜单栏"},
-	{"dock", "仅程序坞"},
-	{"menubar", "仅菜单栏"},
-}
-
-// showsTray tells whether the app's icon shows in the menu bar or the
-// notification area.

@@ -15,21 +15,26 @@ import (
 // next song turns out to have none.
 func TestCommentCountHoldsWhileLoading(t *testing.T) {
 	a, tt, _ := coverApp(t)
-	a.comments = commentState{track: 2, loaded: true, total: 128}
+	change := revisionSignal(&a.comments.change)
+	a.comments = commentState{track: 2, loaded: true, total: 128, change: change}
+	publish(&a.comments.change)
 	tt.Frame()
 	a.pl.Next()
-	a.comments = commentState{track: 3, loading: true}
+	a.comments = commentState{track: 3, loading: true, total: 128, change: change}
+	publish(&a.comments.change)
 	tt.Frame()
 	if _, ok := tt.Find("评论 128"); !ok {
 		t.Fatal("the count went as the next song's loads")
 	}
 	a.comments.loading, a.comments.loaded, a.comments.total = false, true, 96
+	publish(&a.comments.change)
 	tt.Frame()
 	if _, ok := tt.Find("评论 96"); !ok {
 		t.Error("the count did not change once loaded")
 	}
 	a.pl.Next()
-	a.comments = commentState{track: 1, loaded: true}
+	a.comments = commentState{track: 1, loaded: true, change: change}
+	publish(&a.comments.change)
 	tt.Advance(time.Second)
 	tt.Frame()
 	if _, ok := tt.Find("评论"); !ok {
@@ -51,7 +56,7 @@ func TestEpisodeComments(t *testing.T) {
 	a.settings = defaultSettings()
 	a.pl.Cue([]netease.Track{{ID: 13, Name: "第一期", ProgramID: 3, PodcastID: 5, Duration: 600000}})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.setNowPlaying(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -89,7 +94,7 @@ func TestLikeComment(t *testing.T) {
 	a.profile = &netease.Profile{UserID: 1}
 	cm := netease.Comment{ID: 9, Content: "好听", LikedCount: 41}
 	a.comments = commentState{track: 2, thread: "R_SO_4_2", loaded: true, total: 1, hot: []netease.Comment{cm}, latest: []netease.Comment{cm}}
-	a.npPane = paneComments
+	a.choosePane(paneComments)
 	tt.Frame()
 	if err := tt.Click("赞"); err != nil {
 		t.Fatal(err)

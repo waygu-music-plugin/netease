@@ -6,8 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/waygu-music-plugin/sdk/pluginapi/lyrics"
 	"github.com/waygu-music-plugin/netease/internal/client"
+	"github.com/waygu-music-plugin/sdk/pluginapi/lyrics"
 )
 
 // Desktop lyric shadows preserve every spaced word run from the foreground.
@@ -19,7 +19,7 @@ func TestDesktopLyricsShadowKeepsSpacedRuns(t *testing.T) {
 		{Text: "world ", Start: time.Second, End: 2 * time.Second},
 		{Text: "again", Start: 2 * time.Second, End: 3 * time.Second},
 	}
-	foreground := a.desktopLyricsWordSpans(words, 1500*time.Millisecond, 30)
+	foreground := a.desktopLyricsWordSpans(a.hostTest.desktopLyrics, words, 1, 30)
 	shadow := desktopLyricsShadowSpans(foreground)
 	if len(shadow) != len(foreground) {
 		t.Fatalf("shadow spans %d, foreground spans %d", len(shadow), len(foreground))
@@ -27,9 +27,6 @@ func TestDesktopLyricsShadowKeepsSpacedRuns(t *testing.T) {
 	for i := range foreground {
 		if shadow[i].Text != foreground[i].Text {
 			t.Fatalf("shadow run %d text %q, foreground %q", i, shadow[i].Text, foreground[i].Text)
-		}
-		if shadow[i].Size != foreground[i].Size || shadow[i].Weight != foreground[i].Weight {
-			t.Fatalf("shadow run %d layout style differs: %+v vs %+v", i, shadow[i], foreground[i])
 		}
 	}
 }

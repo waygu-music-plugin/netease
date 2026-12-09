@@ -1,8 +1,7 @@
 package netease
 
 import (
-	"fmt"
-
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/waygu-music-plugin/netease/internal/client"
@@ -54,6 +53,9 @@ func (a *app) loadUser(id int64) {
 	go func() {
 		u, err := detail(ctx, id)
 		post(func() {
+			if a.route == (route{page: pageUser, id: id}) {
+				defer publish(&a.pageRevision)
+			}
 			d.loading--
 			if err != nil {
 				d.err = "用户加载失败"
@@ -65,6 +67,9 @@ func (a *app) loadUser(id int64) {
 	go func() {
 		made, _, err := playlists(ctx, id)
 		post(func() {
+			if a.route == (route{page: pageUser, id: id}) {
+				defer publish(&a.pageRevision)
+			}
 			d.loading--
 			if err == nil {
 				d.playlists = publicPlaylists(made, id)
@@ -88,6 +93,9 @@ func (a *app) loadSubscriptions(d *userData) {
 	go func() {
 		ars, err := artists(ctx)
 		post(func() {
+			if a.route.page == pageUser && a.users[a.route.id] == d {
+				defer publish(&a.pageRevision)
+			}
 			d.subsLoading--
 			if err == nil {
 				d.artists, d.artistsShown = ars, true
@@ -97,6 +105,9 @@ func (a *app) loadSubscriptions(d *userData) {
 	go func() {
 		pods, err := podcasts(ctx)
 		post(func() {
+			if a.route.page == pageUser && a.users[a.route.id] == d {
+				defer publish(&a.pageRevision)
+			}
 			d.subsLoading--
 			if err == nil {
 				d.podcasts, d.podcastsShown = pods, true
@@ -118,70 +129,84 @@ func publicPlaylists(lists []netease.Playlist, uid int64) []netease.Playlist {
 	return out
 }
 
-func (a *app) userPage(c *ui.Context) {
+func (a *app) userPage() {
 	p := a.pal
 	id := a.route.id
 	d := a.users[id]
 	if d.user == nil {
 		if d.loading == 0 {
-			a.centered(c, d.err, func() { a.loadUser(id) })
+			a.centered(d.err, func() { a.loadUser(id) })
 			return
 		}
-		s := a.pageShimmer(c)
-		a.scrollPage(c, func() {
-			a.playlistHeaderSkeleton(c, s)
-			a.playlistCardsSkeleton(c, s, a.columns(c, 168), 168, false)
+		s := a.pageShimmer()
+		a.scrollPage(func() {
+			a.playlistHeaderSkeleton(s)
+			a.playlistCardsSkeleton(s, a.columns(168), 168, false)
 		})
 		return
 	}
 	u := d.user
 	own := a.profile != nil && a.profile.UserID == id
-	a.scrollPage(c, func() {
-		ui.Row(c).Gap(28).AlignItems(ui.End).Children(func() {
-			ui.Box(c).Size(artistPhotoSize, artistPhotoSize).Radius(artistPhotoSize/2).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
-				a.coverFill(c, u.AvatarURL, 600, artistPhotoSize/2)
+	a.scrollPage(func() {
+		ui.Row().Style(style.Gap(28), style.Align(style.End)).Children(func() {
+
+			ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize), style.Radius(artistPhotoSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+				a.coverFill(u.AvatarURL, 600, artistPhotoSize/2)
 			})
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-				ui.Text(c, "用户").FontSize(12).FontWeight(600).TextColor(p.accent)
-				ui.Text(c, u.Nickname).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
-				ui.Text(c, fmt.Sprintf("%s 关注 · %s 粉丝", count(u.Follows), count(u.Followeds))).FontSize(13).TextColor(p.muted)
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
+
+				ui.Text("用户").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
+				ui.Text(u.Nickname).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+
+				ui.Textf("%s 关注 · %s 粉丝", count(u.Follows), count(u.Followeds)).Style(style.FontSize(13), style.TextColor(p.muted))
+
 				if u.Signature != "" {
-					ui.Text(c, u.Signature).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0)
+
+					ui.Text(u.Signature).Style(style.FontSize(12.5), style.TextColor(p.muted), style.MaxLines(2), style.LineHeight(1.45), style.Margin(2, 0, 0, 0))
 				}
 			})
 		})
-		a.section(c, "创建的歌单")
+		a.section("创建的歌单")
+
 		switch {
 		case d.loading > 0:
-			a.playlistCardsSkeleton(c, a.pageShimmer(c), a.columns(c, 168), 168, false)
+			a.playlistCardsSkeleton(a.pageShimmer(), a.columns(168), 168, false)
 		case len(d.playlists) == 0:
-			a.empty(c, "暂无公开歌单")
+			a.empty("暂无公开歌单")
 		default:
-			ui.Grid(c).Columns(a.columns(c, 168)).GapX(20).GapY(28).Children(func() {
+
+			ui.Box().Style(style.Columns(style.Repeat(a.columns(168), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range d.playlists {
-					a.playlistCard(c.Key(d.playlists[i].ID), &d.playlists[i])
+
+					a.playlistCard(&d.playlists[i])
 				}
 			})
 		}
+
 		if own && d.podcastsShown {
-			a.section(c, "订阅的播客")
+			a.section("订阅的播客")
 			if len(d.podcasts) == 0 {
-				a.empty(c, "还没有订阅播客")
+				a.empty("还没有订阅播客")
 			}
-			ui.Grid(c).Columns(a.columns(c, 340)).GapX(8).GapY(4).Margin(0, -12).Children(func() {
+
+			ui.Box().Style(style.Columns(style.Repeat(a.columns(340), style.Fr(1))), style.GapX(8), style.GapY(4), style.Margin(0, -12)).Children(func() {
 				for i := range d.podcasts {
-					a.podcastRow(c.Key(d.podcasts[i].ID), &d.podcasts[i])
+
+					a.podcastRow(&d.podcasts[i])
 				}
 			})
 		}
+
 		if own && d.artistsShown {
-			a.section(c, "关注的歌手")
+			a.section("关注的歌手")
 			if len(d.artists) == 0 {
-				a.empty(c, "还没有关注歌手")
+				a.empty("还没有关注歌手")
 			}
-			ui.Grid(c).Columns(a.columns(c, 132)).GapX(20).GapY(28).Children(func() {
+
+			ui.Box().Style(style.Columns(style.Repeat(a.columns(132), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range d.artists {
-					a.artistCard(c.Key(d.artists[i].ID), &d.artists[i])
+
+					a.artistCard(&d.artists[i])
 				}
 			})
 		}
@@ -189,22 +214,23 @@ func (a *app) userPage(c *ui.Context) {
 }
 
 // userRow is a user in a list, opening their page.
-func (a *app) userRow(c *ui.Context, u *netease.User) {
+func (a *app) userRow(u *netease.User) {
 	p := a.pal
-	row := ui.ButtonBase(c).Padding(10, 12).Gap(14).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(u.Nickname)
-	if row.Hovered() {
-		row.Background(p.hover)
-	}
+	row := ui.ButtonBase().Style(style.Padding(10, 12), style.Gap(14), style.Radius(10), style.Align(style.Center)).FocusRing(false).Label(u.Nickname)
+
+	row.Style(style.Hover(style.Background(p.hover)))
 	row.Children(func() {
-		a.cover(c, u.AvatarURL, 120, 48, 24)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Text(c, u.Nickname).FontSize(14).FontWeight(600).SingleLine()
+		a.cover(u.AvatarURL, 120, 48, 24)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+			ui.Text(u.Nickname).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
+
 			if u.Signature != "" {
-				ui.Text(c, u.Signature).FontSize(12.5).TextColor(p.muted).SingleLine()
+
+				ui.Text(u.Signature).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true))
 			}
 		})
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.open(route{page: pageUser, id: u.UserID})
-	}
+	})
 }

@@ -28,7 +28,7 @@ func TestNetEaseUpdatesPlaybackPreferences(t *testing.T) {
 	if !foundLabel || !foundDescription {
 		t.Fatal("cannot locate the normalization control")
 	}
-	tt.ClickAt(560-28-16-12, (label.Y+description.Y+description.H)/2)
+	tt.ClickAt(ui.Point{X: 560 - 28 - 16 - 12, Y: (label.Y + description.Y + description.H) / 2})
 	tt.Frame()
 	if !audio().Normalize || saves != 1 {
 		t.Fatal("the settings switch did not enable normalization")

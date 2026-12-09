@@ -2,9 +2,9 @@ package netease
 
 import (
 	"github.com/egoist/mygo/ui"
-	"testing"
 	"github.com/waygu-music-plugin/sdk/pluginapi"
 	"github.com/waygu-music-plugin/sdk/plugintest"
+	"testing"
 )
 
 // Turning off checking for updates turns it off in the updater, and
@@ -25,7 +25,7 @@ func TestTurnOffUpdateChecks(t *testing.T) {
 		if !ok1 || !ok2 {
 			t.Fatalf("no row %s", title)
 		}
-		tt.ClickAt(560-28-16-12, (top.Y+bottom.Y+bottom.H)/2)
+		tt.ClickAt(ui.Point{X: 560 - 28 - 16 - 12, Y: (top.Y + bottom.Y + bottom.H) / 2})
 		tt.Frame()
 	}
 	toggle("自动检查更新", "每天检查一次是否有新版本")
@@ -37,7 +37,7 @@ func TestTurnOffUpdateChecks(t *testing.T) {
 		t.Fatal("turned on installing updates without checking for them")
 	}
 	// It does turn on while the updater checks.
-	h.Desktop.UpdateChecks = true
+	h.SetUpdateChecks(true)
 	tt.Frame()
 	toggle("自动下载并安装", "在后台下载新版本，下次打开时生效")
 	if !h.Desktop.UpdateDownloads {

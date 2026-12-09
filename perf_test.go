@@ -4,10 +4,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/waygu-music-plugin/sdk/pluginapi/lyrics"
 	"github.com/waygu-music-plugin/netease/internal/client"
+	"github.com/waygu-music-plugin/sdk/pluginapi/lyrics"
 )
 
 // playingApp is an app playing a track with lyrics, at a position the test
@@ -31,7 +32,7 @@ func playingApp() (*testApp, *ui.Tester, *int) {
 	a.pl.SetLyrics(lines)
 	a.pl.Hold(0)
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) { builds++; a.view(c) }, 1200, 800)
+	tt := ui.NewTester(func() { builds++; a.view() }, 1200, 800)
 	return a, tt, &builds
 }
 
@@ -45,7 +46,7 @@ func framesAt(a *testApp, tt *ui.Tester, pos time.Duration) int {
 	asked := 0
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			asked++
 			tt.Frame()
 		}
@@ -65,14 +66,15 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 	// Its rows still, the wall asks for no more than the lyrics beside it
 	// do: it moves only as it is moved.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.setNowPlaying(true)
+	a.choosePane(paneLyrics)
 	lyricsFrames := framesAt(a, tt, 12*time.Second)
-	a.npPane = paneWall
+	a.choosePane(paneWall)
 	if n := framesAt(a, tt, 12*time.Second); n > lyricsFrames+3 {
 		t.Errorf("the wall, still: %d frames a second, the lyrics %d", n, lyricsFrames)
 	}
 	tt.SetPreferences(ui.Preferences{})
-	a.npPane = paneStage
+	a.choosePane(paneStage)
 	a.settings.StageSparks = true
 	for _, s := range stageStyles {
 		a.settings.StageStyle = s.id
@@ -86,8 +88,8 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 // go, so that the backdrop stops asking for frames.
 func TestBackdropFadeEnds(t *testing.T) {
 	a, tt, _ := coverApp(t)
-	a.hostTest.artwork[netease.Sized("a", 600)+"#backdrop"] = &fixtureArtwork{tint: ui.RGB(200, 40, 40)}
-	a.hostTest.artwork[netease.Sized("b", 600)+"#backdrop"] = &fixtureArtwork{tint: ui.RGB(40, 40, 200)}
+	a.hostTest.artwork[netease.Sized("a", 600)+"#backdrop"] = &fixtureArtwork{tint: style.RGB(200, 40, 40)}
+	a.hostTest.artwork[netease.Sized("b", 600)+"#backdrop"] = &fixtureArtwork{tint: style.RGB(40, 40, 200)}
 	q := a.pl.Queue()
 	q[1].Album.PicURL, q[2].Album.PicURL = "a", "b"
 	tt.Frame()

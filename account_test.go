@@ -181,7 +181,7 @@ func TestOwnPageFrameBudget(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("the page asks for frames while idle")
 	}
 }

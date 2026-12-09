@@ -12,8 +12,8 @@ import (
 
 	"github.com/waygu-music-plugin/sdk/pluginapi/storage"
 
-	"github.com/waygu-music-plugin/sdk/pluginapi/lyrics"
 	"github.com/waygu-music-plugin/netease/internal/speech"
+	"github.com/waygu-music-plugin/sdk/pluginapi/lyrics"
 )
 
 // An episode's captions are written down on the device, as it plays:
@@ -120,6 +120,7 @@ func (a *app) captionsOn() bool {
 
 // startModelDownload downloads the model, its progress shown as it goes.
 func (a *app) startModelDownload() {
+	defer publish(&a.captionRevision)
 	m := &a.captions.model
 	if m.downloading || m.installed {
 		return
@@ -144,12 +145,14 @@ func (a *app) startModelDownload() {
 			shown = done
 			post(func() {
 				m.done, m.total = done, total
+				publish(&a.captionRevision)
 				a.redraw()
 			})
 		})
 		post(func() {
 			a.redraw()
 			m.downloading, m.cancel = false, nil
+			defer publish(&a.captionRevision)
 			switch {
 			case err == nil:
 				m.installed, m.checked = true, true
@@ -174,6 +177,7 @@ func (a *app) cancelModelDownload() {
 
 // deleteModel stops the transcription, lets the model go and removes it.
 func (a *app) deleteModel() {
+	defer publish(&a.captionRevision)
 	m := &a.captions.model
 	if !m.installed {
 		return
@@ -200,6 +204,7 @@ func (a *app) deleteModel() {
 // first of what is not written down from where they are, unless one
 // running gets there soon. It runs whenever the player changes.
 func (a *app) syncCaptions() {
+	defer publish(&a.captionRevision)
 	cs := &a.captions
 	var program int64
 	if tr := a.pl.Current(); tr != nil {
@@ -308,6 +313,7 @@ func (a *app) transcribe(program int64, from, until time.Duration) {
 // episode, unless the transcript has it: a transcription started again
 // from where one stopped writes down again what that one did last.
 func (a *app) captionSaid(w *captionWork, s speech.Segment) {
+	defer publish(&a.captionRevision)
 	cs := &a.captions
 	if w.program != cs.program || cs.tr == nil {
 		return
@@ -334,6 +340,7 @@ func (a *app) captionHeard(w *captionWork, at time.Duration) {
 // captionDone ends w: all it was to write down is, unless it was stopped
 // or failed. Then the next of what is not written down follows.
 func (a *app) captionDone(w *captionWork, err error, stopped bool) {
+	defer publish(&a.captionRevision)
 	cs := &a.captions
 	if cs.work == w {
 		cs.work = nil

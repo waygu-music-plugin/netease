@@ -6,8 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/waygu-music-plugin/sdk/pluginapi/lyrics"
 	"github.com/waygu-music-plugin/netease/internal/client"
+	"github.com/waygu-music-plugin/sdk/pluginapi/lyrics"
 )
 
 // quietApp is Now Playing a song sung from 20 s to 30 s, quiet before and
@@ -79,7 +79,8 @@ func TestQuietComment(t *testing.T) {
 func TestQuietCard(t *testing.T) {
 	for _, pane := range []int{paneLyrics, paneStage} {
 		a, _, _ := quietApp(5 * time.Second)
-		a.nowPlaying, a.npPane = true, pane
+		a.setNowPlaying(true)
+		a.choosePane(pane)
 		tt := ui.NewTester(a.view, 1000, 640)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		tt.Frame()

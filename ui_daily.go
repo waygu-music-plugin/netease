@@ -2,38 +2,37 @@ package netease
 
 import (
 	"fmt"
+	cover "github.com/waygu-music-plugin/sdk/pluginapi/artwork"
 	"math"
 	"strings"
 	"time"
-	cover "github.com/waygu-music-plugin/sdk/pluginapi/artwork"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/waygu-music-plugin/sdk/pluginapi"
 	"github.com/waygu-music-plugin/netease/internal/client"
+	"github.com/waygu-music-plugin/sdk/pluginapi"
 )
 
 // dailyArt is the cover of the day's songs: their first cover, blurred,
 // with the date set large over it.
-func (a *app) dailyArt(c *ui.Context, now time.Time, size float32) {
-	var art artwork
-	if len(a.daily) > 0 {
-		art = a.host.DecodedArtwork(a.daily[0].Album.PicURL, 600, true)
-	}
+func (a *app) dailyArt(now time.Time, size float32) {
 	radius := size * 0.07
-	box := ui.Box(c).Size(size, size).Radius(radius).Background(ui.Hex("#3a3a40")).
-		Shadow(0, 18, 40, -10, a.pal.cardShade)
-	in := artIn(box, backdrop(art))
+
+	box := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(radius), style.Background(style.Hex("#3a3a40")), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: a.pal.cardShade}))
+	art := func() artwork { return nil }
+	if len(a.daily) > 0 {
+		art = pluginapi.DecodedArtworkView(a.host, a.daily[0].Album.PicURL, 600, true, box)
+	}
 	box.Children(func() {
-		artImage(c, backdrop(art), radius, in)
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
-			LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-				{Color: ui.RGBA(0, 0, 0, 0), At: 0.35},
-				{Color: ui.RGBA(0, 0, 0, 0.4), At: 1},
-			}})
-		ui.Column(c).Absolute().Left(size * 0.09).Bottom(size * 0.08).TextColor(white).Children(func() {
-			ui.Textf(c, "%d", now.Day()).FontSize(size * 0.44).FontWeight(300).LetterSpacing(-size * 0.02).FontFeatures("tnum").LineHeight(1)
-			ui.Textf(c, "%d月 · %s", now.Month(), weekday(now)).FontSize(max(11, size*0.075)).FontWeight(600).TextColor(white.Alpha(0.85))
+		artImage(func() *ui.Bitmap { return backdrop(art()) }, radius)
+		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius), ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: style.RGBA(0, 0, 0, 0), At: 0.35},
+			{Color: style.RGBA(0, 0, 0, 0.4), At: 1},
+		}}))
+		ui.Column().Style(style.Position(style.Absolute), style.Left(size*0.09), style.Bottom(size*0.08), style.TextColor(white)).Children(func() {
+			ui.Textf("%d", now.Day()).Style(style.FontSize(size*0.44), style.FontWeight(300), style.LetterSpacing(-size*0.02), style.FontFeatures("tnum"), style.LineHeight(1))
+			ui.Textf("%d月 · %s", now.Month(), weekday(now)).Style(style.FontSize(max(11, size*0.075)), style.FontWeight(600), style.TextColor(white.Alpha(0.85)))
 		})
 	})
 }
@@ -44,97 +43,103 @@ func (a *app) dailyArt(c *ui.Context, now time.Time, size float32) {
 // on wide pages the first picks are listed between. Under the pointer the
 // covers fan and the record slides out, turning; while the day's songs
 // play it turns on, and grooves ripple out from it across the card.
-func (a *app) dailyCard(c *ui.Context, now time.Time) {
+func (a *app) dailyCard(now time.Time) {
+	c := ui.Current()
 	songs := a.daily
 	if len(songs) == 0 {
 		return
 	}
-	w, _ := c.Size()
-	inner := w - sidebarWidth - 2*pagePad
+
+	inner := func() float32 { return c.Size().Get().Width - sidebarWidth - 2*pagePad }
 	still := c.Preferences().ReduceMotion
-	art := a.host.DecodedArtwork(songs[0].Album.PicURL, 600, true)
-	card := ui.ButtonBase(c.Key("daily")).Height(dailyHeight).Radius(dailyRadius).FocusRing(false).Label("每日推荐").TextColor(white)
-	hovered := card.Hovered()
-	ours, playing := a.dailyPlaying()
-
-	// The cover's colors, eased in as it loads.
-	deep, rich, glow := dailyColors(art)
+	card := ui.ButtonBase().Key("daily").Style(style.Height(dailyHeight), style.Radius(dailyRadius), style.TextColor(white)).FocusRing(false).Label("每日推荐")
+	art := pluginapi.DecodedArtworkView(a.host, songs[0].Album.PicURL, 600, true, card)
+	hover := hoverState(card)
+	ours := func() bool { ok, _ := a.dailyPlaying(); return ok }
+	playing := func() bool { _, active := a.dailyPlaying(); return active }
 	fade := ui.Animation{Duration: 600 * time.Millisecond}
-	deep, rich, glow = card.AnimateColor("deep", deep, fade), card.AnimateColor("rich", rich, fade), card.AnimateColor("glow", glow, fade)
-	card.Background(deep)
-	lift := card.AnimateTo("lift", b2f(hovered), ui.Snappy)
-	card.Shadow(0, 14+8*lift, 34+12*lift, -14, a.pal.cardShade)
-	// A sheen sweeps across once as the pointer comes in.
-	sweep := float32(0)
-	if hovered && !still {
-		sweep = card.AnimateTo("sweep", 1, ui.Animation{Duration: 1100 * time.Millisecond, Ease: ui.EaseInOut})
-	} else {
-		card.Jump("sweep", 0)
+	deep := ui.AnimateColorTo(func() style.Color { d, _, _ := dailyColors(art()); return d }, fade)
+	rich := ui.AnimateColorTo(func() style.Color { _, r, _ := dailyColors(art()); return r }, fade)
+	glow := ui.AnimateColorTo(func() style.Color { _, _, g := dailyColors(art()); return g }, fade)
+	lift := ui.AnimateTo(func() float32 { return b2f(hover.Get()) }, ui.Snappy)
+	card.Style(style.Background(deep.Get), style.Dynamic(func() style.Attr {
+		y := lift.Get()
+		return style.Shadow(style.BoxShadow{Y: 14 + 8*y, Blur: 34 + 12*y, Spread: -14, Color: a.pal.cardShade})
+	}))
+	sweep := ui.NewAnimated(0, ui.Animation{Duration: 1100 * time.Millisecond, Ease: ui.EaseInOut})
+	ui.Watch(hover.Get, func(in, _ bool) {
+		if in && !still {
+			sweep.Set(1)
+		} else {
+			sweep.Jump(0)
+		}
+	})
+	out := ui.AnimateTo(func() float32 {
+		if ours() {
+			return 1
+		}
+		if hover.Get() {
+			return .6
+		}
+		return 0
+	}, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: .25}})
+	turn := func() float64 {
+		if still {
+			return 0
+		}
+		if playing() {
+			return 1
+		}
+		if hover.Get() {
+			return .12
+		}
+		return 0
 	}
-
-	// The record: tucked in, out a little under the pointer, out while it
-	// plays.
-	out := float32(0)
-	switch {
-	case ours:
-		out = 1
-	case hovered:
-		out = 0.6
-	}
-	out = card.AnimateTo("out", out, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: 0.25}})
-	turn := 0.0
-	switch {
-	case still:
-	case playing:
-		turn = 1
-	case hovered:
-		turn = 0.12
-	}
-	showStack, showPicks, showDay := inner >= 620, inner >= 1040, inner >= 900
-	backdrop := backdrop(art)
-
 	card.Children(func() {
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 			spin := &a.dailySpin
-			if spin.step(p.Now(), turn) {
+
+			if spin.step(p.Now(), turn()) {
 				p.AnimationFrameRate(dailyRate)
 			}
 			// Where the record turns: at the right, in its sleeve's stack.
 			cx := r.X + r.W - dailyPadX - 120
-			if showStack {
-				cx = r.X + r.W - dailyPadX - stackWidth + sleeveLeft + sleeveSize/2 + recordOut(out)
+			if inner() >= 620 {
+				cx = r.X + r.W - dailyPadX - stackWidth + sleeveLeft + sleeveSize/2 + recordOut(out.Get())
 			}
-			drawDailyBackdrop(p, r, backdrop, deep, rich, glow, cx, float32(spin.angle), sweep)
+			drawDailyBackdrop(p, r, backdrop(art()), deep.Get(), rich.Get(), glow.Get(), cx, float32(spin.angle), sweep.Get())
 			// The day, set huge and faint after the words, cut off by the
 			// foot, where the covers leave it room.
-			if showDay {
-				day := ui.Span{Text: fmt.Sprint(now.Day()), Size: 240, Weight: 800, LetterSpacing: -12, Features: "tnum", Color: white.Alpha(0.055)}
+			if inner() >= 900 {
+				day := ui.Span{Text: fmt.Sprint(now.Day()), Style: style.Of(style.FontSize(240), style.FontWeight(800), style.LetterSpacing(-12), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.055)))}
 				p.Clip(r, dailyRadius, func() { p.RichText(r.X+dailyPadX+300, r.Y+r.H*0.22, 0, day) })
 			}
 		})
-		ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(0, dailyPadX).Gap(28).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(6).Children(func() {
-				ui.Textf(c, "%d月%d日 %s · %s", now.Month(), now.Day(), weekday(now), a.dailyNote()).FontSize(12).FontWeight(600).LetterSpacing(0.3).TextColor(white.Alpha(0.66)).MaxLines(1)
-				ui.Text(c, "每日推荐").FontSize(32).FontWeight(800).LetterSpacing(-0.8).LineHeight(1.15)
-				ui.Text(c, dailyArtists(songs)).FontSize(13).TextColor(white.Alpha(0.8)).MaxLines(1)
-				ui.Row(c).Gap(10).Margin(12, 0, 0, 0).Children(func() {
-					a.dailyPlayButton(c.Key("play"), songs, ours, playing)
-					if a.profile == nil && pillButton(c.Key("login"), iconUser, "登录", white.Alpha(0.16), white).Clicked() {
-						a.openLogin()
+		ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Padding(0, dailyPadX), style.Gap(28), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
+				ui.Textf("%d月%d日 %s · %s", now.Month(), now.Day(), weekday(now), a.dailyNote()).Style(style.FontSize(12), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(white.Alpha(0.66)), style.MaxLines(1))
+				ui.Text("每日推荐").Style(style.FontSize(32), style.FontWeight(800), style.LetterSpacing(-0.8), style.LineHeight(1.15))
+				ui.Text(dailyArtists(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.8)), style.MaxLines(1))
+				ui.Row().Style(style.Gap(10), style.Margin(12, 0, 0, 0)).Children(func() {
+
+					a.dailyPlayButton(songs, ours, playing)
+
+					if a.profile == nil {
+						pillButton(iconUser, "登录", white.Alpha(0.16), white).OnClick(func() {
+							a.openLogin()
+						})
 					}
 				})
 			})
-			if showPicks {
-				a.dailyPicks(c, songs, ours)
-			}
-			if showStack {
-				a.dailyStack(c, songs, hovered && !still, out)
-			}
+			ui.Show(func() bool { return inner() >= 1040 }, func() { a.dailyPicks(songs, ours) })
+			ui.Show(func() bool { return inner() >= 620 }, func() {
+				a.dailyStack(songs, func() bool { return hover.Get() && !still }, out.Get)
+			})
 		})
 	})
-	if card.Clicked() {
+	card.OnClick(func() {
 		a.open(route{page: pageDaily})
-	}
+	})
 }
 
 // The daily card's measures; the stack of covers is laid out by hand.
@@ -173,7 +178,7 @@ func (a *app) dailyPlaying() (ours, playing bool) {
 // and a rich shade of its hue, a little turned, and a bright one to glow,
 // at depths that white reads over whatever the cover. A gray cover, or one
 // still loading, takes NetEase's red.
-func dailyColors(art artwork) (deep, rich, glow ui.Color) {
+func dailyColors(art artwork) (deep, rich, glow style.Color) {
 	h, s := 356.0, 0.74
 	if art != nil && !art.Failed() {
 		th, ts, _ := cover.HSV(float64(art.Tint().R)/255, float64(art.Tint().G)/255, float64(art.Tint().B)/255)
@@ -189,7 +194,7 @@ func dailyColors(art artwork) (deep, rich, glow ui.Color) {
 // record turns at cx, and grooves rippling out from it, which travel as
 // the record turns to angle; and, as sweep goes from 0 to 1, a sheen
 // crossing it.
-func drawDailyBackdrop(p *ui.Painter, r ui.Rect, blurred *ui.Bitmap, deep, rich, glow ui.Color, cx, angle, sweep float32) {
+func drawDailyBackdrop(p *ui.Painter, r ui.Rect, blurred *ui.Bitmap, deep, rich, glow style.Color, cx, angle, sweep float32) {
 	cy := r.Y + r.H/2
 	p.Clip(r, dailyRadius, func() {
 		p.FillGradient(r, ui.LinearGradient{Angle: 100, Oklab: true, Stops: []ui.GradientStop{
@@ -218,7 +223,7 @@ func drawDailyBackdrop(p *ui.Painter, r ui.Rect, blurred *ui.Bitmap, deep, rich,
 			}
 			// Faded in as each leaves the record.
 			a *= min(1, (rr-recordSize/2-6)/gap)
-			p.Stroke(ui.Rect{X: cx - rr, Y: cy - rr, W: 2 * rr, H: 2 * rr}, white.Alpha(a), rr, 1)
+			p.Border(ui.Rect{X: cx - rr, Y: cy - rr, W: 2 * rr, H: 2 * rr}, white.Alpha(a), 1, rr)
 		}
 		if sweep > 0 && sweep < 1 {
 			at := -0.25 + 1.5*sweep
@@ -230,7 +235,7 @@ func drawDailyBackdrop(p *ui.Painter, r ui.Rect, blurred *ui.Bitmap, deep, rich,
 		}
 	})
 	// A hairline of light around its edge, as on glass.
-	p.Stroke(r, white.Alpha(0.1), dailyRadius, 1)
+	p.Border(r, white.Alpha(0.1), 1, dailyRadius)
 }
 
 func b2f(b bool) float32 {
@@ -291,36 +296,30 @@ func dailyArtists(songs []netease.Track) string {
 
 // dailyPlayButton plays the day's songs; while they play it says so, its
 // bars dancing, and pauses them; paused, it goes on.
-func (a *app) dailyPlayButton(c *ui.Context, songs []netease.Track, ours, playing bool) {
-	ink := ui.Hex("#1d1d1f")
-	b := ui.ButtonBase(c).Height(38).PaddingX(20).Gap(8).Radius(999).AlignItems(ui.Center).TextColor(ink).
-		Shadow(0, 6, 16, -6, ui.RGBA(0, 0, 0, 0.35))
-	fill := white
-	if b.Hovered() {
-		fill = ui.Hex("#f2f2f4")
-	}
-	b.Background(b.AnimateColor("bg", fill, ui.Animation{Duration: 120 * time.Millisecond}))
-	pose := ui.Pose{}
-	if b.Pressed() {
-		pose.Scale = 0.95
-	}
-	b.AnimatePose(pose, ui.Snappy)
-	label := "播放"
-	// As wide hovered as not, its icon and its four characters: narrower,
-	// it would leave the pointer, and flicker between the two.
-	switch {
-	case playing && b.Hovered():
-		label = "暂停播放"
-	case playing:
-		label = "正在播放"
-	case ours:
-		label = "继续播放"
+func (a *app) dailyPlayButton(songs []netease.Track, ours, playing func() bool) {
+	ink := style.Hex("#1d1d1f")
+	b := ui.ButtonBase().Style(style.Height(38), style.Padding(0, 20, 0, 20), style.Gap(8), style.Radius(999), style.Align(style.Center), style.TextColor(ink), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: style.RGBA(0, 0, 0, 0.35)}))
+	hover := hoverState(b)
+	b.Style(style.Background(white), style.Hover(style.Background(style.Hex("#f2f2f4"))), style.Pressed(style.Scale(.95)),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true, Colors: true}))
+	label := func() string {
+		switch {
+		case playing() && hover.Get():
+			return "暂停播放"
+		case playing():
+			return "正在播放"
+		case ours():
+			return "继续播放"
+		default:
+			return "播放"
+		}
 	}
 	b.Label(label)
 	b.Children(func() {
-		if playing && !b.Hovered() {
+
+		ui.Show(func() bool { return playing() && !hover.Get() }, func() {
 			accent := a.pal.accent
-			ui.Box(c).Size(14, 13).Draw(func(p *ui.Painter, r ui.Rect) {
+			ui.Box().Style(style.Width(14), style.Height(13)).Draw(func(p *ui.Painter, r ui.Rect) {
 				lv, live := a.pl.Levels()
 				a.dailyBars.step(p.Now(), lv, live)
 				drawBars(p, r, &a.dailyBars, 4, accent, 2.5)
@@ -328,95 +327,99 @@ func (a *app) dailyPlayButton(c *ui.Context, songs []netease.Track, ours, playin
 					p.AnimationFrameRate(dailyRate)
 				}
 			})
-		} else {
-			icon := iconPlay
-			if playing {
-				icon = iconPause
-			}
-			ui.Icon(c, icon).Size(14, 14)
-		}
-		ui.Text(c, label).FontSize(14).FontWeight(650).SingleLine()
+		}, func() {
+			ui.Show(playing, func() {
+				ui.Icon(iconPause).Style(style.Width(14), style.Height(14))
+			}, func() {
+				ui.Icon(iconPlay).Style(style.Width(14), style.Height(14))
+			})
+		})
+		ui.Text(label).Style(style.FontSize(14), style.FontWeight(650), style.SingleLine(true))
 	})
-	if b.Clicked() {
-		if ours {
+	b.OnClick(func() {
+		if ours() {
 			a.pl.TogglePlay()
 		} else {
 			a.pl.PlayQueue(songs, firstPlayable(songs))
 		}
-	}
+	})
 }
 
 // dailyPicks lists the day's first songs, numbered, the one playing with
 // its bars; each plays the day's songs from it.
-func (a *app) dailyPicks(c *ui.Context, songs []netease.Track, ours bool) {
-	cur := a.pl.Current()
-	ui.Column(c.Key("picks")).Width(236).Shrink(0).Gap(2).Children(func() {
+func (a *app) dailyPicks(songs []netease.Track, ours func() bool) {
+	ui.Column().Key("picks").Style(style.Width(236), style.NoShrink(true), style.Gap(2)).Children(func() {
 		for i := range min(3, len(songs)) {
 			tr := &songs[i]
-			row := ui.ButtonBase(c.Key(tr.ID)).Row().Gap(12).Padding(7, 12).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(tr.Name).
+			row := ui.ButtonBase().Key(tr.ID).Style(style.Direction(style.Horizontal), style.Gap(12), style.Padding(7, 12), style.Radius(12), style.Align(style.Center)).FocusRing(false).Label(tr.Name).
 				ContextMenu(a.songItems(tr, 0))
-			bg := white.Alpha(0)
-			if row.Hovered() {
-				bg = white.Alpha(0.1)
+			row.Style(style.Hover(style.Background(white.Alpha(.1))),
+				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}))
+			current := func() bool {
+				cur := a.pl.Current()
+				return ours() && cur != nil && cur.ID == tr.ID
 			}
-			row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-			current := ours && cur != nil && cur.ID == tr.ID
 			row.Children(func() {
-				ui.Box(c).Width(18).Center().Children(func() {
-					if current {
-						ui.Icon(c, iconPlay).Size(11, 11).TextColor(white)
-					} else {
-						ui.Textf(c, "%02d", i+1).FontSize(12).FontWeight(700).FontFeatures("tnum").TextColor(white.Alpha(0.45))
-					}
+				ui.Box().Style(style.Width(18), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+
+					ui.Show(current, func() {
+						ui.Icon(iconPlay).Style(style.Width(11), style.Height(11), style.TextColor(white))
+					}, func() {
+						ui.Textf("%02d", i+1).Style(style.FontSize(12), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(white.Alpha(.45)))
+					})
 				})
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tr.Name).FontSize(13).FontWeight(600).MaxLines(1)
-					a.artistLinks(c, tr, white.Alpha(0.6), white).FontSize(11.5).MaxLines(1)
+				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+					ui.Text(tr.Name).Style(style.FontSize(13), style.FontWeight(600), style.MaxLines(1))
+					a.artistLinks(tr, white.Alpha(0.6), white).Style(style.FontSize(11.5), style.MaxLines(1))
 				})
 			})
-			if row.Clicked() {
+			row.OnClick(func() {
 				a.pl.PlayQueue(songs, i)
-			}
+			})
 		}
 	})
 }
 
 // dailyStack is the day's first cover, as a sleeve with its record out as
 // far as out, the two covers after it behind; fanned, they spread.
-func (a *app) dailyStack(c *ui.Context, songs []netease.Track, fanned bool, out float32) {
+func (a *app) dailyStack(songs []netease.Track, fanned func() bool, out func() float32) {
 	spring := ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.3}}
-	ui.Box(c.Key("stack")).Size(stackWidth, sleeveSize).Shrink(0).Children(func() {
+	ui.Box().Key("stack").Style(style.Width(stackWidth), style.Height(sleeveSize), style.NoShrink(true)).Children(func() {
 		// The covers behind, the farthest first.
 		for i := min(2, len(songs)-1); i >= 1; i-- {
 			size := float32(sleeveSize - 18*i)
-			pose := ui.Pose{Rotate: -5 * float32(i), Y: 2}
-			if fanned {
-				pose = ui.Pose{Rotate: -9 * float32(i), X: -10 * float32(i), Y: -2}
-			}
-			cov := ui.Box(c.Key(i)).Absolute().Left(sleeveLeft-30*float32(i)).Top((sleeveSize-size)/2).Size(size, size).Radius(10).
-				Opacity(1-0.12*float32(i)).Shadow(0, 10, 22, -6, ui.RGBA(0, 0, 0, 0.45))
-			cov.AnimatePose(pose, spring)
-			cov.Children(func() { a.coverFill(c, songs[i].Album.PicURL, 240, 10) })
+
+			cov := ui.Box().Key(i).Style(style.Position(style.Absolute), style.Left(sleeveLeft-30*float32(i)), style.Top((sleeveSize-size)/2), style.Width(size), style.Height(size), style.Radius(10), style.Opacity(1-0.12*float32(i)), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 22, Spread: -6, Color: style.RGBA(0, 0, 0, 0.45)}))
+
+			x := ui.AnimateTo(func() float32 { return -10 * float32(i) * b2f(fanned()) }, spring)
+			y := ui.AnimateTo(func() float32 { return 2 - 4*b2f(fanned()) }, spring)
+			rotation := ui.AnimateTo(func() float32 { return (-5 - 4*b2f(fanned())) * float32(i) }, spring)
+			cov.Style(style.X(x.Get), style.Y(y.Get), style.Rotate(rotation.Get))
+			cov.Children(func() { a.coverFill(songs[i].Album.PicURL, 240, 10) })
 		}
 		// The record, behind its sleeve.
 		mid := float32(sleeveLeft + sleeveSize/2)
-		ui.Box(c.Key("record")).Absolute().Left(mid+recordOut(out)-recordSize/2).Top((sleeveSize-recordSize)/2).
-			Size(recordSize, recordSize).Radius(recordSize/2).Shadow(0, 8, 20, -4, ui.RGBA(0, 0, 0, 0.5)).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				drawRecord(p, r, bitmap(a.host.DecodedArtwork(songs[0].Album.PicURL, 240, false)), float32(a.dailySpin.angle))
+		recordBox := ui.Box().Key("record").Style(style.Position(style.Absolute), style.Left(func() float32 { return mid + recordOut(out()) - recordSize/2 }), style.Top((sleeveSize-recordSize)/2), style.Width(recordSize), style.Height(recordSize), style.Radius(recordSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 20, Spread: -4, Color: style.RGBA(0, 0, 0, 0.5)}))
+		record := pluginapi.ArtworkView(a.host, songs[0].Album.PicURL, 240, recordBox)
+		recordBox.Children(func() {
+			ui.DynamicOn(record, func(bitmap *ui.Bitmap) {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+					drawRecord(p, r, bitmap, float32(a.dailySpin.angle))
+				})
 			})
+		})
 		// The sleeve.
-		sleeve := ui.Box(c.Key("sleeve")).Absolute().Left(sleeveLeft).Top(0).Size(sleeveSize, sleeveSize).Radius(12).
-			Shadow(0, 16, 30, -8, ui.RGBA(0, 0, 0, 0.5))
-		sleeve.AnimatePose(ui.Pose{Rotate: -2 * b2f(fanned), Y: -3 * b2f(fanned)}, spring)
+		sleeve := ui.Box().Key("sleeve").Style(style.Position(style.Absolute), style.Left(sleeveLeft), style.Top(0), style.Width(sleeveSize), style.Height(sleeveSize), style.Radius(12), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 30, Spread: -8, Color: style.RGBA(0, 0, 0, 0.5)}))
+		rise := ui.AnimateTo(func() float32 { return b2f(fanned()) }, spring)
+		sleeve.Style(style.Rotate(func() float32 { return -2 * rise.Get() }), style.Y(func() float32 { return -3 * rise.Get() }))
 		sleeve.Children(func() {
-			a.coverFill(c, songs[0].Album.PicURL, 400, 12)
+			a.coverFill(songs[0].Album.PicURL, 400, 12)
 			// Light on its gloss, and its edge.
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(12).PassThrough().Border(1, white.Alpha(0.14)).
-				LinearGradient(ui.LinearGradient{Angle: 145, Stops: []ui.GradientStop{
-					{Color: white.Alpha(0.22), At: 0}, {Color: white.Alpha(0), At: 0.42},
-					{Color: ui.RGBA(0, 0, 0, 0), At: 0.7}, {Color: ui.RGBA(0, 0, 0, 0.18), At: 1},
-				}})
+			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(12), style.BorderWidth(1), style.BorderColor(white.Alpha(0.14)), ui.GradientFill(ui.LinearGradient{Angle: 145, Stops: []ui.GradientStop{
+				{Color: white.Alpha(0.22), At: 0}, {Color: white.Alpha(0), At: 0.42},
+				{Color: style.RGBA(0, 0, 0, 0), At: 0.7}, {Color: style.RGBA(0, 0, 0, 0.18), At: 1},
+			}})).PassThrough(true)
+
 		})
 	})
 }
@@ -427,13 +430,13 @@ func (a *app) dailyStack(c *ui.Context, songs []netease.Track, fanned bool, out 
 func drawRecord(p *ui.Painter, r ui.Rect, bmp *ui.Bitmap, angle float32) {
 	d := r.W
 	cx, cy := r.X+d/2, r.Y+d/2
-	p.Fill(r, ui.Hex("#0e0e10"), d/2)
+	p.Fill(r, style.Hex("#0e0e10"), d/2)
 	for i, rr := 0, d*0.21; rr < d*0.48; i, rr = i+1, rr+2.2 {
 		a := float32(0.035)
 		if i%3 == 0 {
 			a = 0.07
 		}
-		p.Stroke(ui.Rect{X: cx - rr, Y: cy - rr, W: 2 * rr, H: 2 * rr}, white.Alpha(a), rr, 0.7)
+		p.Border(ui.Rect{X: cx - rr, Y: cy - rr, W: 2 * rr, H: 2 * rr}, white.Alpha(a), 0.7, rr)
 	}
 	// The light on it, in two opposite fans.
 	p.FillConicGradient(r, ui.ConicGradient{Angle: 20, Stops: []ui.GradientStop{
@@ -441,19 +444,19 @@ func drawRecord(p *ui.Painter, r ui.Rect, bmp *ui.Bitmap, angle float32) {
 		{Color: white.Alpha(0), At: 0.5}, {Color: white.Alpha(0.13), At: 0.58}, {Color: white.Alpha(0), At: 0.7},
 		{Color: white.Alpha(0), At: 1},
 	}}, d/2)
-	p.Stroke(r, white.Alpha(0.1), d/2, 1)
+	p.Border(r, white.Alpha(0.1), 1, d/2)
 	// The label, turning: clipped still, its cover turning inside.
 	lr := d * 0.18
 	label := ui.Rect{X: cx - lr, Y: cy - lr, W: 2 * lr, H: 2 * lr}
-	p.Fill(label, ui.Hex("#d8262d"), lr)
+	p.Fill(label, style.Hex("#d8262d"), lr)
 	if bmp != nil {
 		p.Clip(label, lr, func() {
-			p.Transform(ui.Rotation(angle), cx, cy, func() { p.Image(bmp, label, ui.Cover) })
+			p.Transform(ui.Rotation(angle).Around(cx, cy), func() { p.Image(bmp, label, ui.Cover) })
 		})
 	}
-	p.Stroke(label, ui.RGBA(0, 0, 0, 0.35), lr, 1.5)
+	p.Border(label, style.RGBA(0, 0, 0, 0.35), 1.5, lr)
 	// The spindle hole.
-	p.Fill(ui.Rect{X: cx - 2.5, Y: cy - 2.5, W: 5, H: 5}, ui.Hex("#0e0e10"), 2.5)
+	p.Fill(ui.Rect{X: cx - 2.5, Y: cy - 2.5, W: 5, H: 5}, style.Hex("#0e0e10"), 2.5)
 }
 
 // dailyNote says, shortly, how the day's songs are picked.
@@ -472,51 +475,57 @@ func (a *app) dailyBlurb() string {
 	return "根据你的音乐口味生成，每天 6:00 更新"
 }
 
-func (a *app) dailyPage(c *ui.Context) {
+func (a *app) dailyPage() {
+	c := ui.Current()
 	loading := len(a.daily) == 0
 	if loading && !a.homeLoading {
-		a.centered(c, "暂时没有推荐", a.loadHome)
+		a.centered("暂时没有推荐", a.loadHome)
 		return
 	}
 	now := c.Now()
 	songs := a.daily
-	s := a.pageShimmer(c)
-	header := func(c *ui.Context) {
+	s := a.pageShimmer()
+	header := func() {
 		p := a.pal
-		ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
-			a.dailyArt(c, now, 212)
-			ui.Column(c).Gap(8).Children(func() {
-				ui.Text(c, "每日推荐").FontSize(12).FontWeight(600).TextColor(p.accent)
-				ui.Text(c, "每日歌曲推荐").FontSize(30).FontWeight(800).LetterSpacing(-0.6)
+		ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
+			a.dailyArt(now, 212)
+			ui.Column().Style(style.Gap(8)).Children(func() {
+
+				ui.Text("每日推荐").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
+				ui.Text("每日歌曲推荐").Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6))
+
 				if loading {
-					s.text(c, 13, 1.3).Width(240)
-					ui.Row(c).Gap(10).Margin(8, 0, 0, 0).Children(func() {
-						s.bone(c, 18).Size(112, 36)
-						s.bone(c, 18).Size(112, 36)
+					s.text(13, 1.3).Style(style.Width(240))
+					ui.Row().Style(style.Gap(10), style.Margin(8, 0, 0, 0)).Children(func() {
+						s.bone(18).Style(style.Width(112), style.Height(36))
+						s.bone(18).Style(style.Width(112), style.Height(36))
 					})
 					return
 				}
-				ui.Text(c, fmt.Sprintf("%d 首 · %s", len(songs), a.dailyBlurb())).FontSize(13).TextColor(p.muted)
-				ui.Row(c).Gap(10).Margin(8, 0, 0, 0).Children(func() {
-					if pillButton(c.Key("play"), iconPlay, "播放全部", p.accent, p.onAccent).Clicked() {
+
+				ui.Textf("%d 首 · %s", len(songs), a.dailyBlurb()).Style(style.FontSize(13), style.TextColor(p.muted))
+				ui.Row().Style(style.Gap(10), style.Margin(8, 0, 0, 0)).Children(func() {
+
+					pillButton(iconPlay, "播放全部", p.accent, p.onAccent).OnClick(func() {
 						if a.pl.Shuffle() {
 							a.pl.ToggleShuffle()
 						}
 						a.pl.PlayQueue(songs, firstPlayable(songs))
-					}
-					if pillButton(c.Key("shuffle"), iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Clicked() {
+					})
+
+					pillButton(iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).OnClick(func() {
 						if !a.pl.Shuffle() {
 							a.pl.ToggleShuffle()
 						}
 						a.pl.PlayQueue(songs, firstPlayable(songs))
-					}
+					})
 				})
 			})
 		})
 	}
 	if loading {
-		a.trackSkeleton(c, s, true, header)
+		a.trackSkeleton(s, true, header)
 		return
 	}
-	a.trackRows(c, songs, true, header)
+	a.trackRows(songs, true, header)
 }

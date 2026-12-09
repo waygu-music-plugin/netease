@@ -108,7 +108,7 @@ func TestExitHeartMode(t *testing.T) {
 	}
 
 	a.pl.AttachRadio(heartRadio, func(context.Context, pluginapi.QueueFeedCursor, func([]netease.Track, error)) {})
-	a.nowPlaying = true
+	a.setNowPlaying(true)
 	tt.Advance(time.Second)
 	tt.Frame()
 	if err := tt.Click("退出心动模式"); err != nil {

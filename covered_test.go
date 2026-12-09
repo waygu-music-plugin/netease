@@ -29,12 +29,13 @@ func TestCoveredPageKeepsItsPlace(t *testing.T) {
 	for _, r := range []route{{page: pagePlaylist, id: 42}, {page: pageCharts}} {
 		a.open(r)
 		tt.Frame()
-		tt.Wheel(700, 400, 0, 2400)
+		start := shown(tt)
+		tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 2400)
 		tt.Advance(time.Second)
 		tt.Frame()
 		before := shown(tt)
 
-		a.nowPlaying = true
+		a.setNowPlaying(true)
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -42,14 +43,14 @@ func TestCoveredPageKeepsItsPlace(t *testing.T) {
 			t.Errorf("%+v: the sidebar is built under Now Playing", r)
 		}
 
-		a.nowPlaying = false
+		a.setNowPlaying(false)
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
 		if after := shown(tt); after != before {
 			t.Errorf("%+v: shows\n%s\nafter Now Playing, was\n%s", r, after, before)
 		}
-		if before == firstShown(a) {
+		if before == start {
 			t.Errorf("%+v: the wheel did not scroll it", r)
 		}
 	}
@@ -64,13 +65,4 @@ func shown(tt *ui.Tester) string {
 		}
 	}
 	return s
-}
-
-// firstShown returns what a's page shows unscrolled.
-func firstShown(a *testApp) string {
-	b := *a
-	b.trackList, b.pageScroll = ui.ListState{}, ui.ScrollState{}
-	tt := ui.NewTester(b.view, 1200, 800)
-	tt.Frame()
-	return shown(tt)
 }

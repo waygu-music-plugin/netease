@@ -13,11 +13,11 @@ func TestCastButtonTogglesPopover(t *testing.T) {
 	a := newTestApp()
 	a.pl.Cue([]netease.Track{{ID: 1, Name: "Test Track", Duration: 240000}})
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.playerBar(c)
+	tt := ui.NewTester(func() {
+		a.playerBar()
 	}, 1200, 200)
 
-	if a.castOpen {
+	if a.castOpen != nil && a.castOpen.Get() {
 		t.Error("expected castOpen to be false initially")
 	}
 
@@ -26,7 +26,7 @@ func TestCastButtonTogglesPopover(t *testing.T) {
 		t.Fatalf("expected to click cast button: %v", err)
 	}
 
-	if !a.castOpen {
+	if !(a.castOpen != nil && a.castOpen.Get()) {
 		t.Error("expected castOpen to be true after clicking cast button")
 	}
 
@@ -35,7 +35,7 @@ func TestCastButtonTogglesPopover(t *testing.T) {
 		t.Fatalf("expected to click '本机播放' option in cast popover: %v", err)
 	}
 
-	if a.castOpen {
+	if a.castOpen != nil && a.castOpen.Get() {
 		t.Error("expected castOpen to close after selecting an option")
 	}
 	if a.hostTest.casting.Sending {
@@ -51,8 +51,8 @@ func TestActiveCastDeviceVisibleWhileScanning(t *testing.T) {
 	a.hostTest.casting.Active = &device
 	a.hostTest.casting.Sending = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.playerBar(c)
+	tt := ui.NewTester(func() {
+		a.playerBar()
 	}, 1200, 200)
 
 	// Set scanning flag to true to simulate background scan
@@ -63,7 +63,7 @@ func TestActiveCastDeviceVisibleWhileScanning(t *testing.T) {
 		t.Fatalf("expected to click cast button: %v", err)
 	}
 
-	if !a.castOpen {
+	if !(a.castOpen != nil && a.castOpen.Get()) {
 		t.Error("expected castOpen to be true")
 	}
 
@@ -83,11 +83,11 @@ func TestEqualizerButtonTogglesPopover(t *testing.T) {
 	a.hostTest.useMPV = true
 	a.pl.Cue([]netease.Track{{ID: 1, Name: "Test Track", Duration: 240000}})
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.playerBar(c)
+	tt := ui.NewTester(func() {
+		a.playerBar()
 	}, 1200, 200)
 
-	if a.eqOpen {
+	if a.eqOpen != nil && a.eqOpen.Get() {
 		t.Error("expected eqOpen to be false initially")
 	}
 
@@ -95,7 +95,7 @@ func TestEqualizerButtonTogglesPopover(t *testing.T) {
 		t.Fatalf("expected to click equalizer button: %v", err)
 	}
 
-	if !a.eqOpen {
+	if !(a.eqOpen != nil && a.eqOpen.Get()) {
 		t.Error("expected eqOpen to be true after clicking equalizer button")
 	}
 }

@@ -27,7 +27,7 @@ func TestPlaybackPlatformDiscardsLateResults(t *testing.T) {
 		t.Fatal("a result from the previous activation wrote into the current window")
 	}
 	h.posted[1]()
-	if a.toast != "new" {
+	if a.toastSignal().Get() != "new" {
 		t.Fatal("the current window did not receive its result")
 	}
 }

@@ -14,10 +14,11 @@ func TestProviderTrackUnlikeClick(t *testing.T) {
 	tr := netease.Track{ID: 1, Name: "收藏歌曲", Duration: 200000}
 	var got bool
 	var called bool
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		t := *c.Theme()
 		a.pal = paletteFor(&t)
-		a.providerTrackRow(c, 0, &tr, nil, 0, true, true, trackRowsOptions{
+		a.providerTrackRow(0, &tr, 0, true, true, trackRowsOptions{
 			Liked: func(int64) bool { return true },
 			Favorite: func(_ netease.Track, liked bool) {
 				called, got = true, liked

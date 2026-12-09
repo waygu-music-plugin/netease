@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"rsc.io/qr"
 
@@ -54,6 +55,9 @@ func (a *app) boot() {
 // signedIn shows what is personal to prof, or to nobody.
 func (a *app) signedIn(prof *netease.Profile) {
 	a.profile = prof
+	defer publish(&a.accountRevision)
+	defer publish(&a.pageRevision)
+	defer publish(&a.likeRevision)
 	a.mine, a.saved, a.recPlaylists, a.liked = nil, nil, nil, nil
 	// Playback picks up where it was left, once the session that lets
 	// the listener play their songs is back.
@@ -78,6 +82,8 @@ func (a *app) signedIn(prof *netease.Profile) {
 func (a *app) openLogin() {
 	ctx := a.scope
 	a.login = loginState{open: true, gen: a.login.gen + 1}
+	a.loginSignal().Set(true)
+	publish(&a.loginRevision)
 	gen := a.login.gen
 	post := a.scopedPost()
 	go func() {
@@ -87,14 +93,16 @@ func (a *app) openLogin() {
 			code, err = qr.Encode(netease.LoginURL(key), qr.M)
 		}
 		post(func() {
-			if gen != a.login.gen {
+			if gen != a.login.gen || !a.login.open {
 				return
 			}
 			if err != nil {
 				a.login.err = "无法获取二维码，请检查网络"
+				publish(&a.loginRevision)
 				return
 			}
 			a.login.key, a.login.code, a.login.status = key, code, netease.QRWaiting
+			publish(&a.loginRevision)
 			a.pollLogin(gen, key)
 		})
 	}()
@@ -152,6 +160,7 @@ func (a *app) pollLogin(gen int, key string) {
 						l.err = "登录失败，请稍后再试"
 					}
 				}
+				publish(&a.loginRevision)
 				done <- l.status == netease.QRExpired || l.finished || l.err != ""
 			})
 			select {
@@ -174,6 +183,7 @@ func (a *app) closeLoginSoon(gen int) {
 		post(func() {
 			if gen == a.login.gen {
 				a.login.open = false
+				a.loginSignal().Set(false)
 			}
 		})
 	}()
@@ -187,62 +197,72 @@ func (a *app) signOut() {
 }
 
 // loginDialog shows the QR code to scan with the NetEase app on a phone.
-func (a *app) loginDialog(c *ui.Context) {
-	p := a.pal
+func (a *app) loginDialog() {
+	p := paletteFor(ui.Current().Theme())
 	l := &a.login
-	ui.DialogBase(c.Key("login"), &l.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(340).Padding(28, 28, 26, 28).Radius(22).Gap(6).AlignItems(ui.Center).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
-		title, sub := "扫码登录", "打开网易云音乐 App，扫一扫登录"
-		switch {
-		case l.finished:
-			title, sub = "登录成功", "欢迎回来，"+a.profileName()
-		case l.err != "":
-			sub = l.err
-		case l.status == netease.QRScanned:
-			title, sub = "扫描成功", "请在手机上确认登录"
-		case l.status == netease.QRExpired:
-			sub = "二维码已失效"
-		}
-		ui.Text(c, title).FontSize(20).FontWeight(700)
-		ui.Text(c, sub).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).Margin(0, 0, 14, 0)
-
-		ui.Box(c).Size(212, 212).Radius(16).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Children(func() {
-			if l.code != nil {
-				code := l.code
-				opacity := float32(1)
-				if l.status == netease.QRScanned || l.status == netease.QRExpired || l.finished || l.err != "" {
-					opacity = 0.12
-				}
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity).
-					Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
-			} else if l.err == "" {
-				// On white whatever the appearance, as the code is.
-				s := shimmer{base: ui.RGBA(0, 0, 0, 0.08), sheen: ui.RGBA(0, 0, 0, 0.03)}.in(c)
-				qrSkeleton(c, s, 14).Absolute().Top(0).Left(0).Right(0).Bottom(0)
-			}
-			ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(10).Children(func() {
-				switch {
-				case l.finished || l.status == netease.QRScanned:
-					if bmp := bitmap(a.host.DecodedArtwork(l.avatar, 160, false)); bmp != nil {
-						pic := ui.Box(c).Size(72, 72).Radius(36).Shadow(0, 6, 16, -4, ui.RGBA(0, 0, 0, 0.3))
-						in := artIn(pic, bmp)
-						pic.Children(func() { artImage(c, bmp, 36, in) })
-					}
-					if l.scanner != "" {
-						ui.Text(c, l.scanner).FontSize(14).FontWeight(600).TextColor(ui.Hex("#1d1d1f"))
-					}
-				case l.status == netease.QRExpired || l.err != "":
-					if pillButton(c.Key("refresh"), iconRepeat, "刷新二维码", p.accent, p.onAccent).Clicked() {
-						a.openLogin()
-					}
-				}
-			})
+	open := a.loginSignal()
+	ui.Watch(open.Get, func(open, _ bool) { l.open = open })
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		dialogFrame(backdrop, panel, "login", p, 340, style.Padding(28, 28, 26, 28), style.Radius(22), style.Gap(6), style.Align(style.Center))
+		ui.Dynamic(func() {
+			revisionSignal(&a.loginRevision).Get()
+			a.loginContents(l, p)
 		})
-		ui.Text(c, "登录后，每日推荐与歌单将根据你的口味生成").FontSize(11.5).TextColor(p.faint).Margin(16, 0, 0, 0)
 	})
+}
+
+func (a *app) loginContents(l *loginState, p palette) {
+	title, sub := "扫码登录", "打开网易云音乐 App，扫一扫登录"
+	switch {
+	case l.finished:
+		title, sub = "登录成功", "欢迎回来，"+a.profileName()
+	case l.err != "":
+		sub = l.err
+	case l.status == netease.QRScanned:
+		title, sub = "扫描成功", "请在手机上确认登录"
+	case l.status == netease.QRExpired:
+		sub = "二维码已失效"
+	}
+	ui.Text(title).Style(style.FontSize(20), style.FontWeight(700))
+
+	ui.Text(sub).Style(style.FontSize(13), style.TextColor(p.muted), style.TextAlign(style.Center), style.Margin(0, 0, 14, 0))
+
+	ui.Box().Style(style.Width(212), style.Height(212), style.Radius(16), style.Background(style.RGB(255, 255, 255)), style.BorderWidth(1), style.BorderColor(p.hairline)).Children(func() {
+
+		if l.code != nil {
+			code := l.code
+			opacity := float32(1)
+			if l.status == netease.QRScanned || l.status == netease.QRExpired || l.finished || l.err != "" {
+				opacity = 0.12
+			}
+			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Opacity(opacity)).
+				Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
+		} else if l.err == "" {
+			// On white whatever the appearance, as the code is.
+			s := shimmer{base: style.RGBA(0, 0, 0, 0.08), sheen: style.RGBA(0, 0, 0, 0.03)}.in()
+			qrSkeleton(s, 14).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0))
+		}
+		ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+
+			switch {
+			case l.finished || l.status == netease.QRScanned:
+				if l.avatar != "" {
+					a.avatar(l.avatar, 72, style.Transparent)
+				}
+				if l.scanner != "" {
+					ui.Text(l.scanner).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(style.Hex("#1d1d1f")))
+				}
+			case l.status == netease.QRExpired || l.err != "":
+
+				pillButton(iconRepeat, "刷新二维码", p.accent, p.onAccent).OnClick(func() {
+					a.openLogin()
+				})
+			}
+		})
+	})
+
+	ui.Text("登录后，每日推荐与歌单将根据你的口味生成").Style(style.FontSize(11.5), style.TextColor(p.faint), style.Margin(16, 0, 0, 0))
+
 }
 
 // drawQR draws a QR code in r, as crisp squares on white, inside a quiet
@@ -252,7 +272,7 @@ func drawQR(p *ui.Painter, r ui.Rect, code *qr.Code, pad float32) {
 	cell := (min(r.W, r.H) - 2*pad) / float32(n)
 	x0 := r.X + (r.W-cell*float32(n))/2
 	y0 := r.Y + (r.H-cell*float32(n))/2
-	ink := ui.Hex("#141416")
+	ink := style.Hex("#141416")
 	for y := range n {
 		for x := range n {
 			if code.Black(x, y) {
@@ -273,97 +293,114 @@ func (a *app) profileName() string {
 // accountRow sits at the foot of the sidebar: who is signed in, with a
 // dropdown to open their page or the settings or sign out, or a way to
 // sign in.
-func (a *app) accountRow(c *ui.Context) {
+func (a *app) accountRow() {
 	p := a.pal
-	b := ui.ButtonBase(c.Key("account")).Height(40).PaddingX(8).Gap(10).Radius(10).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
-	if b.Hovered() || a.accountOpen {
-		b.Background(p.hover)
-	}
+	b := ui.ButtonBase().Key("account").Style(style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(10), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false)
+
+	open := a.accountMenuSignal()
+	b.Style(style.Checked(style.Background(p.hover)), style.Hover(style.Background(p.hover)))
+	b.Expanded(open).Checked(open)
+
 	if a.profile == nil {
-		b.Label("登录").Expanded(a.accountOpen).Children(func() {
-			ui.Box(c).Size(26, 26).Radius(13).Background(p.press).Center().Children(func() {
-				ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
+		b.Label("登录").Children(func() {
+
+			ui.Box().Style(style.Width(26), style.Height(26), style.Radius(13), style.Background(p.press), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+
+				ui.Icon(iconUser).Style(style.Width(14), style.Height(14), style.TextColor(p.muted))
 			})
-			ui.Text(c, "登录网易云音乐").FontSize(13).FontWeight(500).TextColor(p.muted).Grow(1).Shrink(1).MinWidth(0)
-			ui.Icon(c, iconUpDown).Size(13, 13).TextColor(p.faint)
+
+			ui.Text("登录网易云音乐").Style(style.FontSize(13), style.FontWeight(500), style.TextColor(p.muted), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+
+			ui.Icon(iconUpDown).Style(style.Width(13), style.Height(13), style.TextColor(p.faint))
 		})
-		if b.Clicked() {
-			a.accountOpen = !a.accountOpen
-		}
-		a.accountMenu(c, b)
+		b.OnClick(func() {
+			a.setAccountMenuOpen(!open.Get())
+		})
+		a.accountMenu(b)
 		return
 	}
 	prof := a.profile
-	b.Label(prof.Nickname).Expanded(a.accountOpen).Children(func() {
-		a.avatar(c, prof.AvatarURL, 26, p.press)
-		ui.Text(c, prof.Nickname).FontSize(13).FontWeight(600).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-		ui.Icon(c, iconUpDown).Size(13, 13).TextColor(p.faint)
+	b.Label(prof.Nickname).Children(func() {
+		a.avatar(prof.AvatarURL, 26, p.press)
+		ui.Text(prof.Nickname).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+
+		ui.Icon(iconUpDown).Style(style.Width(13), style.Height(13), style.TextColor(p.faint))
 	})
-	if b.Clicked() {
-		a.accountOpen = !a.accountOpen
-	}
-	a.accountMenu(c, b)
+
+	b.OnClick(func() {
+		a.setAccountMenuOpen(!open.Get())
+	})
+	a.accountMenu(b)
 }
 
 // accountMenu drops up from the account row, as wide as it, in the colors
 // of the volume popover: the listener's own page and the settings, then
 // signing out.
-func (a *app) accountMenu(c *ui.Context, row ui.Element) {
+func (a *app) accountMenu(row ui.Element) {
 	pop := popoverColors(a.pal.dark)
-	ui.PopoverBase(c.Key("account-menu"), row, &a.accountOpen, func(panel ui.Element) {
-		panel.AttachTo(row, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 6, 0).Padding(5).Gap(1).
-			Radius(12).Background(pop.fill).Border(0.5, pop.edge).Shadow(0, 8, 24, -4, ui.RGBA(0, 0, 0, 0.2)).
-			Role(ui.RoleMenu).FocusGroup(ui.Vertical).Label("账户").TransformOrigin(0.5, 1).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.96, Y: 4}, Exit: &ui.Motion{Scale: 0.98}})
+
+	open := a.accountMenuSignal()
+	ui.Watch(open.Get, func(open, _ bool) { a.accountOpen = open })
+	ui.PopoverBase(row, open, func(panel ui.Element) {
+		panel.Key("account-menu").Style(style.Padding(5), style.Gap(1), style.Radius(12), style.Background(pop.fill),
+			style.BorderWidth(.5), style.BorderColor(pop.edge), style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, .2)}),
+			style.Enter(style.Scale(.96), style.Y(4)), style.Exit(style.Scale(.98)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true})).
+			Role(ui.RoleMenu).FocusGroup(ui.Vertical).Label("账户")
 		if w := row.Bounds().W; w > 0 {
-			panel.Width(w)
+
+			panel.Style(style.Width(w))
 		}
 		shortcut := "Ctrl+,"
 		if runtime.GOOS == "darwin" {
 			shortcut = "⌘,"
 		}
+
 		if a.profile != nil {
-			if a.menuItem(c, iconUser, "我的主页", "").AutoFocus().Clicked() {
-				a.accountOpen = false
+
+			a.menuItem(iconUser, "我的主页", "").AutoFocus().OnClick(func() {
+				a.setAccountMenuOpen(false)
 				a.open(route{page: pageUser, id: a.profile.UserID})
-			}
-			if a.menuItem(c, iconSettings, "设置…", shortcut).Clicked() {
-				a.accountOpen = false
+			})
+			a.menuItem(iconSettings, "设置…", shortcut).OnClick(func() {
+				a.setAccountMenuOpen(false)
 				a.openSettings()
-			}
-			ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
-			if a.menuItem(c, iconSignOut, "退出登录", "").Clicked() {
-				a.accountOpen = false
+			})
+
+			ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
+			a.menuItem(iconSignOut, "退出登录", "").OnClick(func() {
+				a.setAccountMenuOpen(false)
 				a.signOut()
-			}
+			})
 		} else {
-			if a.menuItem(c, iconSettings, "设置…", shortcut).AutoFocus().Clicked() {
-				a.accountOpen = false
+			a.menuItem(iconSettings, "设置…", shortcut).AutoFocus().OnClick(func() {
+				a.setAccountMenuOpen(false)
 				a.openSettings()
-			}
-			ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
-			if a.menuItem(c, iconUser, "登录网易云音乐…", "").Clicked() {
-				a.accountOpen = false
+			})
+
+			ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
+			a.menuItem(iconUser, "登录网易云音乐…", "").OnClick(func() {
+				a.setAccountMenuOpen(false)
 				a.openLogin()
-			}
+			})
 		}
-	})
+	}, ui.Placement{Side: ui.SideTop, Align: style.Start, Offset: 6})
+
 }
 
 // menuItem is an item of a dropdown: an icon, its label, and the shortcut
 // that does the same, if any.
-func (a *app) menuItem(c *ui.Context, icon *ui.SVG, label, shortcut string) ui.Element {
+func (a *app) menuItem(icon *ui.SVG, label, shortcut string) ui.Element {
 	p := a.pal
-	b := ui.ButtonBase(c.Key(label)).Role(ui.RoleMenuItem).Label(label).Height(30).PaddingX(8).Gap(9).Radius(7).
-		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
-	if b.Hovered() || b.FocusVisible() {
-		b.Background(p.press)
-	}
+	b := ui.ButtonBase().Key(label).Role(ui.RoleMenuItem).Label(label).Style(style.Height(30), style.Padding(0, 8, 0, 8), style.Gap(9), style.Radius(7), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false)
+
+	b.Style(style.Hover(style.Background(p.press)), style.FocusVisible(style.Background(p.press)))
 	b.Children(func() {
-		ui.Icon(c, icon).Size(15, 15).TextColor(p.muted)
-		ui.Text(c, label).FontSize(13).Grow(1)
+
+		ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(p.muted))
+		ui.Text(label).Style(style.FontSize(13), style.Grow(1))
 		if shortcut != "" {
-			ui.Text(c, shortcut).FontSize(12).TextColor(p.faint)
+
+			ui.Text(shortcut).Style(style.FontSize(12), style.TextColor(p.faint))
 		}
 	})
 	return b
@@ -372,70 +409,104 @@ func (a *app) menuItem(c *ui.Context, icon *ui.SVG, label, shortcut string) ui.E
 // myPlaylists lists the listener's playlists under a header that opens
 // and closes them: those they made, if mine, with a button to make one
 // and a menu to rename them, or else with a menu to unsave them.
-func (a *app) myPlaylists(c *ui.Context, title string, lists []netease.Playlist, mine bool, collapsed *bool) {
+func (a *app) myPlaylists(title string, lists []netease.Playlist, mine bool, collapsed *bool) {
 	if len(lists) == 0 {
 		return
 	}
 	p := a.pal
-	ui.Row(c.Key(title)).AlignItems(ui.Center).Margin(18, 4, 6, 6).Children(func() {
-		b := ui.ButtonBase(c.Key("toggle")).Grow(1).Height(26).PaddingX(4).Gap(6).Radius(6).
-			AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleDisclosure).Label(title)
-		if b.Clicked() {
+	closed := ui.NewSignal(*collapsed)
+	ui.Row().Key(title).Style(style.Align(style.Center), style.Margin(18, 4, 6, 6)).Children(func() {
+		b := ui.ButtonBase().Key("toggle").Style(style.Grow(1), style.Height(26), style.Padding(0, 4, 0, 4), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Justify(style.Start)).Role(ui.RoleDisclosure).Label(title)
+
+		b.OnClick(func() {
 			*collapsed = !*collapsed
-		}
-		b.Expanded(!*collapsed)
-		if b.Hovered() {
-			b.Background(p.hover)
-		}
-		b.Children(func() {
-			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.faint).Grow(1)
-			arrow := iconDown
-			if *collapsed {
-				arrow = iconForward
-			}
-			ui.Icon(c, arrow).Size(12, 12).TextColor(p.faint)
+			closed.Set(*collapsed)
 		})
-		if mine && iconButton(c.Key("new"), iconPlus, 13, p.faint, "新建歌单").Size(26, 26).Radius(6).Clicked() {
-			a.newPlaylist(nil)
+		b.Expanded(func() bool { return !closed.Get() })
+
+		b.Style(style.Hover(style.Background(p.hover)))
+		b.Children(func() {
+
+			ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(p.faint), style.Grow(1))
+			ui.Show(closed, func() {
+				ui.Icon(iconForward).Style(style.Width(12), style.Height(12), style.TextColor(p.faint))
+			}, func() {
+				ui.Icon(iconDown).Style(style.Width(12), style.Height(12), style.TextColor(p.faint))
+			})
+		})
+
+		if mine {
+			iconButton(iconPlus, 13, p.faint, "新建歌单").Style(style.Width(26), style.Height(26), style.Radius(6)).OnClick(func() {
+				a.newPlaylist(nil)
+			})
 		}
 	})
-	if *collapsed {
-		return
-	}
-	for i := range lists {
-		pl := &lists[i]
-		selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying
-		b := ui.ButtonBase(c.Key(pl.ID)).Height(34).PaddingX(8).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(pl.Name)
-		switch {
-		case selected:
-			b.Background(p.press)
-		case b.Hovered():
-			b.Background(p.hover)
-		}
-		b.Children(func() {
-			a.cover(c, pl.Cover(), 80, 22, 5)
-			ui.Text(c, pl.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
-		})
-		switch {
-		case mine && pl.SpecialType != 5:
-			b.ContextMenu(func(m *ui.Menu) {
-				if m.Item("重命名…").Chosen() {
-					a.startRename(pl)
+	ui.Show(func() bool { return !closed.Get() }, func() {
+		for i := range lists {
+			pl := &lists[i]
+			selected := func() bool {
+				revisionSignal(&a.navigationRevision).Get()
+				return a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlayingSignal().Get()
+			}
+			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
+
+			b.Style(style.Background(func() style.Color {
+				if selected() {
+					return p.press
 				}
-				m.Separator()
-				if m.Item("删除歌单…").Chosen() {
-					a.confirmDelete(pl)
-				}
+				return style.Transparent
+			}), style.Hover(style.Background(p.hover)))
+			b.Children(func() {
+				a.cover(pl.Cover(), 80, 22, 5)
+				ui.Text(pl.Name).Style(style.FontSize(13), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			})
-		case !mine:
-			b.ContextMenu(func(m *ui.Menu) {
-				if m.Item("取消收藏").Chosen() {
-					a.toggleSaved(*pl)
-				}
+			switch {
+			case mine && pl.SpecialType != 5:
+				b.ContextMenu(func(m *ui.Menu) {
+					m.Item("重命名…").OnClick(func() {
+						a.startRename(pl)
+					})
+					m.Separator()
+					m.Item("删除歌单…").OnClick(func() {
+						a.confirmDelete(pl)
+					})
+				})
+			case !mine:
+				b.ContextMenu(func(m *ui.Menu) {
+					m.Item("取消收藏").OnClick(func() {
+						a.toggleSaved(*pl)
+					})
+				})
+			}
+			b.OnClick(func() {
+				a.open(route{page: pagePlaylist, id: pl.ID})
 			})
 		}
-		if b.Clicked() {
-			a.open(route{page: pagePlaylist, id: pl.ID})
-		}
+	})
+}
+
+func (a *app) loginSignal() *ui.Signal[bool] {
+	if a.loginViewOpen == nil {
+		a.loginViewOpen = ui.NewSignal(a.login.open)
 	}
+	return a.loginViewOpen
+}
+
+func (a *app) accountMenuSignal() *ui.Signal[bool] {
+	if a.accountMenuOpen == nil {
+		a.accountMenuOpen = ui.NewSignal(a.accountOpen)
+	}
+	return a.accountMenuOpen
+}
+
+func (a *app) setAccountMenuOpen(open bool) {
+	a.accountOpen = open
+	a.accountMenuSignal().Set(open)
+}
+
+func dialogFrame(backdrop, panel ui.Element, key string, p palette, width float32, attrs ...style.Attr) {
+	backdrop.Style(style.Background(style.RGBA(0, 0, 0, .35)))
+	panel.Key(key).Style(style.Width(width), style.Background(p.bg),
+		style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, .4)}),
+		style.Enter(style.Scale(.94)), style.Exit(style.Scale(.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true})).Style(attrs...)
 }

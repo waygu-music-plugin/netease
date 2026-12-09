@@ -39,7 +39,7 @@ func (a *app) applicationMenu() *mygo.Menu {
 		{Label: "文件", Submenu: []*mygo.MenuItem{
 			{Label: "新建歌单…", Accelerator: "CmdOrCtrl+N", Click: run(func() {
 				a.showMain()
-				a.nowPlaying = false
+				a.setNowPlaying(false)
 				a.newPlaylist(nil)
 			})},
 		}},
@@ -64,7 +64,7 @@ func (a *app) applicationMenu() *mygo.Menu {
 			mygo.Separator(),
 			{Label: "正在播放", Accelerator: "CmdOrCtrl+L", Click: run(func() {
 				a.showMain()
-				a.nowPlaying = !a.nowPlaying && a.pl.Current() != nil
+				a.setNowPlaying(!a.nowPlaying && a.pl.Current() != nil)
 			})},
 		}},
 		{Label: "窗口", Submenu: []*mygo.MenuItem{

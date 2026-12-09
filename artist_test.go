@@ -26,7 +26,7 @@ func TestArtistNameOpensTheirPage(t *testing.T) {
 		Songs:  []netease.Track{{ID: 2, Name: "起风了", Artists: []netease.Artist{{ID: 13, Name: "丙"}}, Duration: 200000}},
 	}}
 	tt := ui.NewTester(a.view, 1200, 800)
-	a.nowPlaying = true
+	a.setNowPlaying(true)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -48,7 +48,7 @@ func TestArtistNameOpensTheirPage(t *testing.T) {
 	if r, ok := tt.Find("丙"); !ok {
 		t.Fatal("no artist name 丙")
 	} else {
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	}
 	tt.Frame()
 	if a.route != (route{page: pageArtist, id: 13}) {
@@ -100,6 +100,7 @@ func TestArtistSongsByLatest(t *testing.T) {
 	}
 	// As the answer lands, which post drops without a window.
 	d.latest, d.latestLoading = []netease.Track{song(2, "新歌"), song(3, "更新的歌")}, false
+	publish(&a.pageRevision)
 	tt.Frame()
 	if err := tt.Click("新歌"); err != nil {
 		t.Fatal(err)

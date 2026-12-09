@@ -5,11 +5,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
 	"github.com/waygu-music-plugin/sdk/pluginapi"
-	cover "github.com/waygu-music-plugin/sdk/pluginapi/artwork"
 )
 
 // The backdrop of Now Playing paints the cover's colors behind it, as
@@ -113,8 +113,8 @@ type backdropCache struct {
 	canvas *ui.Canvas
 	before *ui.Canvas // the song before's, fading out over it
 	fadeAt time.Time  // when it began to
-	art    artwork
-	tint   ui.Color
+	art    pluginapi.DecodedArtwork
+	tint   style.Color
 	fog    bool
 	at     time.Time // when it was painted
 	drift  float64   // the clouds' time, in seconds, which stops on pause
@@ -124,19 +124,22 @@ type backdropCache struct {
 }
 
 // backdrop paints the backdrop behind Now Playing, still or fog.
-func (a *app) backdrop(c *ui.Context, art artwork, tint ui.Color) {
-	pl := a.pl
-	fog, still := a.settings.Fog, c.Preferences().ReduceMotion
-	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+func (h *app) backdrop(readArt func() pluginapi.DecodedArtwork, readTint func() style.Color) {
+	c := ui.Current()
+	pl := h.pl
+	still := c.Preferences().ReduceMotion
+	fog := func() bool { return pluginapi.DesktopSettingsView(h.host)().Preferences.Fog }
+	el := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 		// The CPU, drawing the fog for want of a GPU, paints far fewer
 		// pixels, and those once a song: the fog stays still.
+		art, tint, fog := readArt(), readTint(), fog()
 		gpu := p.Accelerated()
 		div := float32(8)
 		if fog && gpu {
 			div = 2
 		}
 		cw, ch := int(r.W/div)+1, int(r.H/div)+1
-		bd := &a.backdropCache
+		bd := &h.backdropCache
 		if bd.canvas != nil {
 			if w, h := bd.canvas.Size(); w != cw || h != ch {
 				bd.canvas, bd.before = nil, nil
@@ -172,15 +175,19 @@ func (a *app) backdrop(c *ui.Context, art artwork, tint ui.Color) {
 				// Eased out, as it fades.
 				k = 1 - (1-k)*(1-k)*(1-k)
 				p.ImageRegion(bd.before.Bitmap(), ui.Rect{}, r, ui.ImageOptions{Tint: white.Alpha(1 - k)})
-				p.AnimationFrame()
+				p.RepaintNext()
 			} else {
 				bd.before = nil
 			}
 		}
 		if moved {
-			p.After(backdropFrame)
+			p.RepaintAfter(backdropFrame)
 		}
 	})
+	ui.Watch(readArt, func(_, _ pluginapi.DecodedArtwork) { el.Repaint() })
+	ui.Watch(readTint, func(_, _ style.Color) { el.Repaint() })
+	ui.Watch(pl.Playing, func(_, _ bool) { el.Repaint() })
+	ui.Watch(fog, func(_, _ bool) { el.Repaint() })
 }
 
 // step moves the drift and the pulse on to now, and reports whether
@@ -206,7 +213,7 @@ func (bd *backdropCache) step(now time.Time, playing bool, lv [pluginapi.Spectru
 }
 
 // drawBackdrop paints the still backdrop in r.
-func drawBackdrop(p *ui.Painter, r ui.Rect, art artwork, tint ui.Color) {
+func drawBackdrop(p *ui.Painter, r ui.Rect, art pluginapi.DecodedArtwork, tint style.Color) {
 	top, foot := backdropColors(tint)
 	p.FillGradient(r, ui.LinearGradient{Angle: 180, Oklab: true, Stops: []ui.GradientStop{
 		{Color: top, At: 0}, {Color: foot, At: 1},
@@ -217,7 +224,7 @@ func drawBackdrop(p *ui.Painter, r ui.Rect, art artwork, tint ui.Color) {
 	}
 	// Darker toward the foot, under the controls.
 	p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: ui.RGBA(0, 0, 0, 0), At: 0.55}, {Color: ui.RGBA(0, 0, 0, 0.18), At: 1},
+		{Color: style.RGBA(0, 0, 0, 0), At: 0.55}, {Color: style.RGBA(0, 0, 0, 0.18), At: 1},
 	}}, 0)
 }
 
@@ -231,8 +238,8 @@ func coverRect(r ui.Rect, w, h float32) ui.Rect {
 // for a cover of tint: its hue, deep and rich, at the same depth whatever
 // the cover, so that white reads over it, as NetEase's player paints it.
 // A gray cover stays gray.
-func backdropColors(tint ui.Color) (top, foot ui.Color) {
-	h, s, _ := cover.HSV(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
+func backdropColors(tint style.Color) (top, foot style.Color) {
+	h, s, _ := hsv(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
 	if s > 0.12 {
 		s = min(max(s*1.3, 0.45), 0.66)
 	}
@@ -240,7 +247,7 @@ func backdropColors(tint ui.Color) (top, foot ui.Color) {
 }
 
 // drawFog paints the fog of tint in r at drift seconds, lit by bass.
-func drawFog(p *ui.Painter, r ui.Rect, tint ui.Color, drift, bass float32) {
+func drawFog(p *ui.Painter, r ui.Rect, tint style.Color, drift, bass float32) {
 	deep, fog := fogColors(tint)
 	fogShader().Draw(p, r, shader.Options{Uniforms: map[string]any{
 		"Time": drift, "Bass": min(bass, 1), "Deep": deep, "Fog": fog,
@@ -250,8 +257,8 @@ func drawFog(p *ui.Painter, r ui.Rect, tint ui.Color, drift, bass float32) {
 // fogColors returns the deep shade behind the fog and the fog's own for a
 // cover of tint: its hue, rich, at the same depths whatever the cover, so
 // that white reads over them. A gray cover stays gray.
-func fogColors(tint ui.Color) (deep, fog ui.Color) {
-	h, s, _ := cover.HSV(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
+func fogColors(tint style.Color) (deep, fog style.Color) {
+	h, s, _ := hsv(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
 	if s > 0.12 {
 		s = min(max(s*1.3, 0.6), 0.85)
 	}
@@ -259,7 +266,7 @@ func fogColors(tint ui.Color) (deep, fog ui.Color) {
 }
 
 // hsvColor is the color of hue h (degrees), saturation s and value v.
-func hsvColor(h, s, v float64) ui.Color {
+func hsvColor(h, s, v float64) style.Color {
 	c := v * s
 	x := c * (1 - math.Abs(math.Mod(h/60, 2)-1))
 	var r, g, b float64
@@ -278,7 +285,7 @@ func hsvColor(h, s, v float64) ui.Color {
 		r, b = c, x
 	}
 	m := v - c
-	return ui.RGB(uint8((r+m)*255+0.5), uint8((g+m)*255+0.5), uint8((b+m)*255+0.5))
+	return style.RGB(uint8((r+m)*255+0.5), uint8((g+m)*255+0.5), uint8((b+m)*255+0.5))
 }
 
 // backdropOver paints the backdrop again over band, a strip of win, the
@@ -286,8 +293,8 @@ func hsvColor(h, s, v float64) ui.Color {
 // for it, from 0 at its top to 1 at its foot: what moves under the strip
 // fades into the backdrop with no edge, the very pixels around it where
 // it is opaque.
-func (a *app) backdropOver(p *ui.Painter, win, band ui.Rect, alpha func(t float32) float32) {
-	bd := &a.backdropCache
+func (h *app) backdropOver(p *ui.Painter, win, band ui.Rect, alpha func(t float32) float32) {
+	bd := &h.backdropCache
 	if bd.canvas == nil || win.W <= 0 || win.H <= 0 || band.H <= 0 {
 		return
 	}
@@ -313,4 +320,28 @@ func (a *app) backdropOver(p *ui.Painter, win, band ui.Rect, alpha func(t float3
 			p.ImageRegion(bd.before.Bitmap(), src, dst, ui.ImageOptions{Tint: white.Alpha(o * before)})
 		}
 	}
+}
+
+func hsv(r, g, b float64) (h, s, v float64) {
+	mx, mn := math.Max(r, math.Max(g, b)), math.Min(r, math.Min(g, b))
+	v = mx
+	if mx == 0 {
+		return 0, 0, 0
+	}
+	s = (mx - mn) / mx
+	d := mx - mn
+	switch {
+	case d == 0:
+		h = 0
+	case mx == r:
+		h = math.Mod((g-b)/d, 6) * 60
+	case mx == g:
+		h = ((b-r)/d + 2) * 60
+	default:
+		h = ((r-g)/d + 4) * 60
+	}
+	if h < 0 {
+		h += 360
+	}
+	return h, s, v
 }
